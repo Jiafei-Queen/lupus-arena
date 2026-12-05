@@ -17,7 +17,7 @@ const thoughtSchema = z
   .string()
   .min(1)
   .describe(
-    "【仅自己与上帝可见的内心独白】用 2~4 句简洁中文写下你本回合的真实想法、怀疑对象、伪装策略或行动意图。其他玩家绝对看不到此字段。",
+    "【仅自己与上帝可见的内心独白】用 2~5 句简明中文写下你本回合的真实推理、怀疑对象、伪装策略或行动意图。其他玩家绝对看不到此字段。",
   );
 
 /**
@@ -42,10 +42,13 @@ export function buildToolSet(
           description: "狼人夜间密聊发言，仅存活狼人队友可见。",
           parameters: z.object({
             thought: thoughtSchema,
-            message: z
-              .string()
+            messages: z
+              .array(z.string())
               .min(1)
-              .describe("给狼队友的简短战术沟通内容（不要过长）。"),
+              .max(3)
+              .describe(
+                "给狼队友的 1~3 条简短口语消息（像群聊连发短句，每条约 8~35 字，直接说刀谁或怎么打）。",
+              ),
           }),
         }),
       };
@@ -135,14 +138,15 @@ export function buildToolSet(
     case "day_speak":
       return {
         day_speak: tool({
-          description: "白天公开发言，所有玩家可见。",
+          description: "白天公开发言，所有玩家可见。系统会把 messages 里的每条短句按聊天室节奏依次发出。",
           parameters: z.object({
             thought: thoughtSchema,
-            message: z
-              .string()
+            messages: z
+              .array(z.string())
               .min(1)
+              .max(4)
               .describe(
-                "【所有玩家可见的公开发言】你要在公屏说出的话（逻辑分析、站边、表水等）。严禁在此字段写内心独白、严禁暴露狼人身份或狼队计划！",
+                "【所有玩家可见的公开发言】按聊天室习惯拆成 1~4 条短句发送（每条约 8~40 字，总计约 20~90 字），口语自然、不写报告体、不用“X号发言”开头。严禁在此字段写内心独白、严禁暴露狼人身份或狼队计划！",
               ),
           }),
         }),
@@ -167,14 +171,15 @@ export function buildToolSet(
     case "last_words":
       return {
         last_words: tool({
-          description: "出局后发表遗言，所有玩家可见。",
+          description: "出局后发表遗言，所有玩家可见。系统会把 messages 里的每条短句依次发出。",
           parameters: z.object({
             thought: thoughtSchema,
-            message: z
-              .string()
+            messages: z
+              .array(z.string())
               .min(1)
+              .max(4)
               .describe(
-                "【所有玩家可见的公开遗言】可交代身份、验人/用药信息或推理线索。严禁在此字段写内心独白！",
+                "【所有玩家可见的公开遗言】拆成 1~4 条简短口语消息交代身份、信息或怀疑对象（每条约 10~45 字，不写小作文）。严禁在此字段写内心独白！",
               ),
           }),
         }),

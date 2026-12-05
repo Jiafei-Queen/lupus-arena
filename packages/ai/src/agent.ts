@@ -229,6 +229,15 @@ export async function decideWithAI(
         }
         delete rawArgs.thought;
 
+        // Clean up speech messages array (trim and drop blank lines; cap to reasonable length)
+        if (Array.isArray(rawArgs.messages)) {
+          const cleaned = rawArgs.messages
+            .filter((m): m is string => typeof m === "string")
+            .map((m) => m.trim())
+            .filter((m) => m.length > 0);
+          rawArgs.messages = cleaned;
+        }
+
         const candidate = {
           tool: call.toolName,
           ...rawArgs,

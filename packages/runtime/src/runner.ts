@@ -11,19 +11,48 @@ import {
   type CreateGameOptions,
   type GodState,
 } from "@lupus/core";
-import type {
-  Camp,
-  GameEvent,
-  GodView,
-  PendingStep,
-  Phase,
-  PlayerDecision,
-  PlayerView,
-  PublicView,
-  SeatId,
+import {
+  extractSpeechMessages,
+  isSpeechAction,
+  type Camp,
+  type GameEvent,
+  type GodView,
+  type PendingStep,
+  type Phase,
+  type PlayerDecision,
+  type PlayerView,
+  type PublicView,
+  type SeatId,
 } from "@lupus/protocol";
 import type { ControllerContext, PlayerController } from "./controller.ts";
 import { MemoryEventStore, type EventStore } from "./store.ts";
+
+function sleepWithAbort(ms: number, abortSignal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    if (abortSignal?.aborted) {
+      reject(new Error("Aborted"));
+      return;
+    }
+    const timer = setTimeout(() => {
+      abortSignal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error("Aborted"));
+    };
+    abortSignal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function computeSpeechDelayMs(baseMs: number, nextMessage: string): number {
+  if (baseMs <= 0) return 0;
+  const minMs = Math.round(baseMs * 0.7);
+  const maxMs = Math.round(baseMs * 1.5);
+  const scaled = Math.round(minMs + nextMessage.length * 25);
+  return Math.min(maxMs, Math.max(minMs, scaled));
+}
 
 export type RuntimeEvent =
   | { type: "game_event"; event: GameEvent }
@@ -37,12 +66,18 @@ export interface GameRunnerOptions {
   game: Omit<CreateGameOptions, "players">;
   controllers: PlayerController[];
   store?: EventStore;
+  /**
+   * Base interval (ms) between consecutive chatroom bubbles when a single
+   * speech decision contains multiple messages. Defaults to 0 (immediate).
+   */
+  speechIntervalMs?: number;
 }
 
 export class GameRunner {
   private state: GodState;
   private readonly controllers = new Map<SeatId, PlayerController>();
   private readonly store: EventStore;
+  private readonly speechIntervalMs: number;
   private readonly listeners = new Set<RuntimeListener>();
   private storeInitialized = false;
   private paused = false;
@@ -65,6 +100,7 @@ export class GameRunner {
 
     this.state = initial.state;
     this.store = options.store ?? new MemoryEventStore();
+    this.speechIntervalMs = options.speechIntervalMs ?? 0;
   }
 
   get gameId(): string {
@@ -265,6 +301,40 @@ export class GameRunner {
           detail: { action: decision.action },
         });
         finalAction = getFallbackAction(this.state, seat);
+      }
+
+      if (isSpeechAction(finalAction)) {
+        const msgs = extractSpeechMessages(finalAction);
+        if (msgs.length > 1) {
+          const finalDone = finalAction.done ?? true;
+          for (let i = 0; i < msgs.length; i++) {
+            if (i > 0) {
+              await this.waitIfPaused(abortSignal);
+              const delayMs = computeSpeechDelayMs(
+                this.speechIntervalMs,
+                msgs[i]!,
+              );
+              await sleepWithAbort(delayMs, abortSignal);
+              await this.waitIfPaused(abortSignal);
+            }
+            const isLast = i === msgs.length - 1;
+            const result = step(this.state, {
+              seat,
+              action: {
+                tool: finalAction.tool,
+                message: msgs[i]!,
+                done: isLast ? finalDone : false,
+              },
+              thought: i === 0 ? finalThought : undefined,
+            });
+            this.state = result.state;
+            await this.store.append(result.events);
+            for (const ev of result.events) {
+              this.broadcast({ type: "game_event", event: ev });
+            }
+          }
+          continue;
+        }
       }
 
       const result = step(this.state, {

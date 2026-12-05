@@ -88,7 +88,10 @@ export function EventFeed({
     return null;
   };
 
-  const renderItem = (item: FormattedEvent) => {
+  const renderItem = (item: FormattedEvent, idx: number) => {
+    const prevItem = idx > 0 ? visibleItems[idx - 1] : undefined;
+    const nextItem = idx < visibleItems.length - 1 ? visibleItems[idx + 1] : undefined;
+
     switch (item.category) {
       case "divider":
         return (
@@ -112,6 +115,15 @@ export function EventFeed({
         );
 
       case "speech": {
+        const isSameGroup = (other?: FormattedEvent) =>
+          other?.category === "speech" &&
+          other.actorSeat === item.actorSeat &&
+          other.day === item.day &&
+          other.speechTone === item.speechTone;
+
+        const isContinuation = isSameGroup(prevItem);
+        const hasNextInGroup = isSameGroup(nextItem);
+
         const role = getSeatRole(item.actorSeat);
         const railColor =
           item.speechTone === "wolf"
@@ -134,20 +146,22 @@ export function EventFeed({
             key={item.seq}
             flexDirection="column"
             maxWidth={READABLE_MAX_WIDTH}
-            marginBottom={1}
+            marginBottom={hasNextInGroup ? 0 : 1}
             paddingLeft={2}
             paddingRight={2}
             border={["left"]}
             borderColor={railColor}
             backgroundColor={cardBg}
           >
-            <text>
-              <span fg={theme.ink.primary}>
-                <strong>{`${item.actorSeat ?? "?"}号`}</strong>
-              </span>
-              {role ? <span fg={role.color}>{`  ${role.label}`}</span> : null}
-              {item.tag ? <span fg={item.tagColor}>{`  ${item.tag}`}</span> : null}
-            </text>
+            {!isContinuation ? (
+              <text>
+                <span fg={theme.ink.primary}>
+                  <strong>{`${item.actorSeat ?? "?"}号`}</strong>
+                </span>
+                {role ? <span fg={role.color}>{`  ${role.label}`}</span> : null}
+                {item.tag ? <span fg={item.tagColor}>{`  ${item.tag}`}</span> : null}
+              </text>
+            ) : null}
             <text fg={item.bodyColor ?? theme.ink.primary}>{item.body}</text>
           </box>
         );

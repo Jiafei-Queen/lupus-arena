@@ -391,4 +391,45 @@ describe("@lupus/ai adapter", () => {
     expect(decision.action).toEqual({ tool: "seer_check", target: 1 });
     expect("thought" in decision.action).toBe(false);
   });
+
+  it("parses and cleans multi-message chatroom arrays for day_speak", async () => {
+    const view: PlayerView = {
+      ...makeSamplePlayerView(),
+      phase: "Day_Discuss",
+      pendingAction: {
+        seat: 3,
+        tool: "day_speak",
+        turnMessageCount: 0,
+        maxTurnMessages: 8,
+        promptHint: "第 1 天公开发言",
+      },
+    };
+
+    const mockModel = new MockLanguageModelV1({
+      doGenerate: async () => ({
+        text: "",
+        toolCalls: [
+          {
+            toolCallType: "function",
+            toolCallId: "call-day-speak",
+            toolName: "day_speak",
+            args: JSON.stringify({
+              thought: "我是预言家，先简短报验人。",
+              messages: ["  我跳预言家，昨晚验的1号查杀  ", "   ", "今天先出1号，过"],
+            }),
+          },
+        ],
+        finishReason: "tool-calls",
+        usage: { promptTokens: 80, completionTokens: 25 },
+        rawCall: { rawPrompt: null, rawSettings: {} },
+      }),
+    });
+
+    const decision = await decideWithAI(view, { model: mockModel });
+    expect(decision.thought).toBe("我是预言家，先简短报验人。");
+    expect(decision.action).toEqual({
+      tool: "day_speak",
+      messages: ["我跳预言家，昨晚验的1号查杀", "今天先出1号，过"],
+    });
+  });
 });

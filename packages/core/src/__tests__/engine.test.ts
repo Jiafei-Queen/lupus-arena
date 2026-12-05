@@ -402,4 +402,73 @@ describe("@lupus/core FSM & Rules", () => {
     const fb = getFallbackAction(res.state, pendingSeat);
     expect(validateAction(res.state, pendingSeat, fb).ok).toBe(true);
   });
+
+  it("supports multi-message turns (batched messages and explicit done/pass-mic)", () => {
+    const fixedRoles: Role[] = [
+      "werewolf",
+      "werewolf",
+      "seer",
+      "witch",
+      "villager",
+      "villager",
+    ];
+    let res = createGame({
+      presetId: "6p-standard",
+      players: makePlayers(6),
+      fixedRoles,
+      seed: 42,
+    });
+
+    // Finish Night 1 quickly (witch saves -> Day_Discuss starts at seat 1)
+    res = step(res.state, { seat: 1, action: { tool: "wolf_chat", messages: ["刀5", "明天装民"] } });
+    expect(res.events.filter((e) => e.type === "wolf_chat").length).toBe(2);
+    expect(res.pending?.actions[0]?.seat).toBe(2);
+
+    res = step(res.state, { seat: 2, action: { tool: "wolf_chat", message: "好" } });
+    res = step(res.state, { seat: 1, action: { tool: "wolf_kill", target: 5 } });
+    res = step(res.state, { seat: 2, action: { tool: "wolf_kill", target: 5 } });
+    res = step(res.state, { seat: 3, action: { tool: "seer_check", target: 1 } });
+    res = step(res.state, { seat: 4, action: { tool: "witch_act", decision: "save" } });
+    expect(res.state.phase).toBe("Day_Discuss");
+    expect(res.pending?.actions[0]?.seat).toBe(1);
+    expect(res.pending?.actions[0]?.turnMessageCount).toBe(0);
+
+    // Cannot pass with empty message before speaking
+    expect(
+      validateAction(res.state, 1, { tool: "day_speak", done: true }).ok,
+    ).toBe(false);
+
+    // Seat 1 sends 2 messages with done: false (stays on seat 1), then passes with done: true
+    res = step(res.state, {
+      seat: 1,
+      action: { tool: "day_speak", message: "我平民", done: false },
+    });
+    expect(res.pending?.actions[0]?.seat).toBe(1);
+    expect(res.pending?.actions[0]?.turnMessageCount).toBe(1);
+
+    res = step(res.state, {
+      seat: 1,
+      action: { tool: "day_speak", message: "平安夜女巫救人了吧", done: false },
+    });
+    expect(res.pending?.actions[0]?.seat).toBe(1);
+    expect(res.pending?.actions[0]?.turnMessageCount).toBe(2);
+
+    // Explicit empty pass-mic advances turn to seat 2 without emitting extra speech
+    res = step(res.state, {
+      seat: 1,
+      action: { tool: "day_speak", done: true },
+    });
+    expect(res.events.filter((e) => e.type === "day_speech").length).toBe(0);
+    expect(res.pending?.actions[0]?.seat).toBe(2);
+    expect(res.pending?.actions[0]?.turnMessageCount).toBe(0);
+
+    // Seat 2 emits batched messages in one step and advances to seat 3
+    res = step(res.state, {
+      seat: 2,
+      action: { tool: "day_speak", messages: ["我也是民", "先听3号发言"] },
+    });
+    const speeches = res.events.filter((e) => e.type === "day_speech");
+    expect(speeches.length).toBe(2);
+    expect(res.pending?.actions[0]?.seat).toBe(3);
+  });
 });

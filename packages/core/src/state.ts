@@ -63,6 +63,8 @@ export interface GodState {
   dayState: DayScratch;
   lastWordsQueue: LastWordsEntry[];
   hunterPending: HunterPending | null;
+  /** Number of messages already sent by the current active speaker in this turn. */
+  turnMessageCount: number;
   events: GameEvent[];
   nextSeq: number;
   winner?: Camp;

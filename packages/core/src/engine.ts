@@ -1,4 +1,5 @@
 import {
+  extractSpeechMessages,
   roleToCamp,
   type Action,
   type DeathCause,
@@ -18,6 +19,7 @@ import {
   getDayVoters,
   getPendingStep,
   getWitchOptions,
+  MAX_TURN_MESSAGES,
   validateAction,
 } from "./rules.ts";
 import {
@@ -114,6 +116,7 @@ function transitionPhase(
   const from = state.phase;
   if (from === to) return;
   state.phase = to;
+  state.turnMessageCount = 0;
   emitEvent(state, emitted, visibility, { type: "phase_changed", from, to }, timestamp);
 }
 
@@ -548,6 +551,7 @@ export function createGame(options: CreateGameOptions): StepResult {
     dayState: createEmptyDayScratch(),
     lastWordsQueue: [],
     hunterPending: null,
+    turnMessageCount: 0,
     events: [],
     nextSeq: 1,
   };
@@ -640,28 +644,38 @@ export function step(
 
   switch (action.tool) {
     case "wolf_chat": {
-      emitEvent(
-        state,
-        emitted,
-        { scope: "wolves" },
-        {
-          type: "wolf_chat",
-          seat,
-          message: action.message,
-          round: state.night.wolfChatRound,
-        },
-        timestamp,
-      );
-      state.night.wolfChatQueue.shift();
+      const msgs = extractSpeechMessages(action);
+      for (const message of msgs) {
+        emitEvent(
+          state,
+          emitted,
+          { scope: "wolves" },
+          {
+            type: "wolf_chat",
+            seat,
+            message,
+            round: state.night.wolfChatRound,
+          },
+          timestamp,
+        );
+      }
+      state.turnMessageCount += msgs.length;
+      const shouldFinish =
+        (action.done ?? true) || state.turnMessageCount >= MAX_TURN_MESSAGES;
 
-      if (state.night.wolfChatQueue.length === 0) {
-        if (state.night.wolfChatRound < state.preset.maxWolfChatRounds) {
-          state.night.wolfChatRound += 1;
-          state.night.wolfChatQueue = getAliveWolves(state).map((s) => s.seat);
-        } else {
-          transitionPhase(state, emitted, "Night_WolfKill", timestamp, {
-            scope: "god",
-          });
+      if (shouldFinish) {
+        state.turnMessageCount = 0;
+        state.night.wolfChatQueue.shift();
+
+        if (state.night.wolfChatQueue.length === 0) {
+          if (state.night.wolfChatRound < state.preset.maxWolfChatRounds) {
+            state.night.wolfChatRound += 1;
+            state.night.wolfChatQueue = getAliveWolves(state).map((s) => s.seat);
+          } else {
+            transitionPhase(state, emitted, "Night_WolfKill", timestamp, {
+              scope: "god",
+            });
+          }
         }
       }
       break;
@@ -844,52 +858,73 @@ export function step(
     }
 
     case "last_words": {
-      const entry = state.lastWordsQueue.shift()!;
-      emitEvent(
-        state,
-        emitted,
-        { scope: "public" },
-        {
-          type: "last_words",
-          seat,
-          message: action.message,
-          context: entry.context,
-        },
-        timestamp,
-      );
+      const entry = state.lastWordsQueue[0]!;
+      const msgs = extractSpeechMessages(action);
+      for (const message of msgs) {
+        emitEvent(
+          state,
+          emitted,
+          { scope: "public" },
+          {
+            type: "last_words",
+            seat,
+            message,
+            context: entry.context,
+          },
+          timestamp,
+        );
+      }
+      state.turnMessageCount += msgs.length;
+      const shouldFinish =
+        (action.done ?? true) || state.turnMessageCount >= MAX_TURN_MESSAGES;
 
-      if (state.phase === "Dawn_LastWords") {
-        if (state.lastWordsQueue.length === 0) {
-          startDayDiscuss(state, emitted, timestamp);
+      if (shouldFinish) {
+        state.turnMessageCount = 0;
+        state.lastWordsQueue.shift();
+
+        if (state.phase === "Dawn_LastWords") {
+          if (state.lastWordsQueue.length === 0) {
+            startDayDiscuss(state, emitted, timestamp);
+          }
+        } else if (state.phase === "Day_LastWords") {
+          proceedAfterDayExileResolution(state, emitted, timestamp);
         }
-      } else if (state.phase === "Day_LastWords") {
-        proceedAfterDayExileResolution(state, emitted, timestamp);
       }
       break;
     }
 
     case "day_speak": {
       const isPK = state.phase === "Day_PK_Discuss";
-      emitEvent(
-        state,
-        emitted,
-        { scope: "public" },
-        {
-          type: "day_speech",
-          seat,
-          message: action.message,
-          isPK,
-        },
-        timestamp,
-      );
-      state.dayState.speakQueue.shift();
+      const msgs = extractSpeechMessages(action);
+      for (const message of msgs) {
+        emitEvent(
+          state,
+          emitted,
+          { scope: "public" },
+          {
+            type: "day_speech",
+            seat,
+            message,
+            isPK,
+          },
+          timestamp,
+        );
+      }
+      state.turnMessageCount += msgs.length;
+      const shouldFinish =
+        (action.done ?? true) || state.turnMessageCount >= MAX_TURN_MESSAGES;
 
-      if (state.dayState.speakQueue.length === 0) {
-        const nextPhase: Phase = isPK ? "Day_PK_Vote" : "Day_Vote";
-        state.dayState.votes = {};
-        transitionPhase(state, emitted, nextPhase, timestamp, {
-          scope: "public",
-        });
+      if (shouldFinish) {
+        state.turnMessageCount = 0;
+        state.dayState.speakQueue.shift();
+
+        if (state.dayState.speakQueue.length === 0) {
+          const nextPhase: Phase = isPK ? "Day_PK_Vote" : "Day_Vote";
+          state.dayState.votes = {};
+          transitionPhase(state, emitted, nextPhase, timestamp, {
+            scope: "public",
+          });
+        }
       }
       break;
     }

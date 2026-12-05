@@ -75,7 +75,7 @@ function decideDemoAction(view: PlayerView, ctx: ControllerContext): PlayerDecis
       const thought = `我是狼人，优先和队友沟通今晚集火 ${target}号，明天白天注意倒钩或悍跳节奏。`;
       const action: Action = {
         tool: "wolf_chat",
-        message: `建议今晚优先刀 ${target}号，明天看发言再决定是否冲票。`,
+        messages: [`今晚先刀 ${target}号吧`, "明天看白天发言再决定冲不冲票"],
       };
       return { thought, action };
     }
@@ -140,16 +140,22 @@ function decideDemoAction(view: PlayerView, ctx: ControllerContext): PlayerDecis
     }
 
     case "last_words": {
-      let message = `我是${self.seat}号，这局我尽力表水了，大家多复盘投票记录，别被狼人带节奏。`;
+      let messages = [
+        `我${self.seat}号是好人，今天这票投错啦`,
+        "大家多复盘票型，别被狼人带节奏",
+      ];
       if (self.role === "seer" && seerChecks.length > 0) {
         const report = seerChecks
-          .map((c) => `${c.target}号是${c.alignment === "werewolf" ? "查杀" : "金水"}`)
-          .join("，");
-        message = `我底牌预言家，验人信息：${report}。好人按我的验人推，别投错！`;
+          .map((c) => `${c.target}号${c.alignment === "werewolf" ? "查杀" : "金水"}`)
+          .join("、");
+        messages = [
+          `我底牌预言家，验人：${report}`,
+          "好人按我的验人推，别投错！",
+        ];
       }
       return {
         thought: "发表遗言，留下关键视角信息帮助己方阵营。",
-        action: { tool: "last_words", message },
+        action: { tool: "last_words", messages },
       };
     }
 
@@ -165,7 +171,10 @@ function decideDemoAction(view: PlayerView, ctx: ControllerContext): PlayerDecis
           thought: `我是真预言家，起跳报出昨晚验人：${latest.target}号 ${label}，争取好人信任。`,
           action: {
             tool: "day_speak",
-            message: `我起跳预言家，昨晚验了 ${latest.target}号，给 TA 发一张${label}！请大家注意听后置位发言，今天围绕验人信息出人。`,
+            messages: [
+              `我跳预言家，昨晚验的 ${latest.target}号，${label}`,
+              "大家注意听后置位发言，今天围绕验人出人，过",
+            ],
           },
         };
       }
@@ -175,7 +184,10 @@ function decideDemoAction(view: PlayerView, ctx: ControllerContext): PlayerDecis
           thought: `我是狼人，伪装成闭眼好人把焦点引向 ${suspect}号，避免暴露队友。`,
           action: {
             tool: "day_speak",
-            message: `我是好人牌。目前听下来 ${suspect}号 的视角有点怪，建议大家重点盘一盘 ${suspect}号，我这轮倾向出 ${suspect}号。`,
+            messages: [
+              "我平民，先表个水",
+              `听下来 ${suspect}号 有点怪，今天倾向出 ${suspect}号`,
+            ],
           },
         };
       }
@@ -184,7 +196,10 @@ function decideDemoAction(view: PlayerView, ctx: ControllerContext): PlayerDecis
         thought: `我是好人牌，分析场上发言后觉得 ${suspect}号 逻辑存在漏洞，表水并点出怀疑对象。`,
         action: {
           tool: "day_speak",
-          message: `我是好人，先表个水。目前对 ${suspect}号 比较怀疑，希望 TA 后面能把逻辑聊清楚，否则我今天考虑投 ${suspect}号。`,
+          messages: [
+            "我好人牌，目前对 " + `${suspect}号` + " 比较怀疑",
+            `先听听 ${suspect}号 后面怎么聊吧，过`,
+          ],
         },
       };
     }

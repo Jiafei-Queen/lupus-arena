@@ -1,5 +1,6 @@
 import {
   ActionSchema,
+  extractSpeechMessages,
   isGodRole,
   type Action,
   type Camp,
@@ -8,6 +9,8 @@ import {
   type SeatId,
   type WitchOptions,
 } from "@lupus/protocol";
+
+export const MAX_TURN_MESSAGES = 8;
 import {
   getAliveRole,
   getAliveSeats,
@@ -120,6 +123,8 @@ export function getPendingStep(state: GodState): PendingStep | null {
           {
             seat: nextSeat,
             tool: "wolf_chat",
+            turnMessageCount: state.turnMessageCount,
+            maxTurnMessages: MAX_TURN_MESSAGES,
             promptHint: `第 ${state.day} 夜狼人密聊（第 ${state.night.wolfChatRound} 轮）：与队友商讨今晚刀口与白天战术。`,
           },
         ],
@@ -224,6 +229,8 @@ export function getPendingStep(state: GodState): PendingStep | null {
           {
             seat: entry.seat,
             tool: "last_words",
+            turnMessageCount: state.turnMessageCount,
+            maxTurnMessages: MAX_TURN_MESSAGES,
             promptHint:
               entry.context === "night1"
                 ? "你在首夜出局，请发表你的遗言。"
@@ -246,6 +253,8 @@ export function getPendingStep(state: GodState): PendingStep | null {
           {
             seat: nextSeat,
             tool: "day_speak",
+            turnMessageCount: state.turnMessageCount,
+            maxTurnMessages: MAX_TURN_MESSAGES,
             promptHint: isPK
               ? `第 ${state.day} 天 PK 发言：你是平票候选人之一，请进行拉票或自证发言。`
               : `第 ${state.day} 天公开发言：请结合局势发表你的分析与观点。`,
@@ -319,8 +328,29 @@ export function validateAction(
   switch (action.tool) {
     case "wolf_chat":
     case "day_speak":
-    case "last_words":
+    case "last_words": {
+      const msgs = extractSpeechMessages(action);
+      const isDone = action.done ?? true;
+      if (msgs.length === 0) {
+        if (!isDone) {
+          return { ok: false, error: "发言内容不能为空。" };
+        }
+        if (state.turnMessageCount <= 0) {
+          return {
+            ok: false,
+            error: "本轮尚未发言，请先输入发言内容或发送过麦消息。",
+          };
+        }
+        return { ok: true };
+      }
+      if (state.turnMessageCount + msgs.length > MAX_TURN_MESSAGES) {
+        return {
+          ok: false,
+          error: `单轮发言最多 ${MAX_TURN_MESSAGES} 条消息（当前已发 ${state.turnMessageCount} 条）。`,
+        };
+      }
       return { ok: true };
+    }
 
     case "wolf_kill":
     case "seer_check": {
@@ -403,7 +433,9 @@ export function getFallbackAction(state: GodState, seat: SeatId): Action {
 
   switch (expected.tool) {
     case "wolf_chat":
-      return { tool: "wolf_chat", message: "（沉默）" };
+      return state.turnMessageCount > 0
+        ? { tool: "wolf_chat", done: true }
+        : { tool: "wolf_chat", message: "（沉默）", done: true };
     case "wolf_kill": {
       const targets = expected.legalTargets ?? [];
       const nonWolf = targets.find((t) => getSeat(state, t)?.role !== "werewolf");
@@ -425,10 +457,14 @@ export function getFallbackAction(state: GodState, seat: SeatId): Action {
     case "hunter_shoot":
       return { tool: "hunter_shoot", target: null };
     case "day_speak":
-      return { tool: "day_speak", message: "过。" };
+      return state.turnMessageCount > 0
+        ? { tool: "day_speak", done: true }
+        : { tool: "day_speak", message: "过。", done: true };
     case "cast_vote":
       return { tool: "cast_vote", target: null };
     case "last_words":
-      return { tool: "last_words", message: "暂无遗言。" };
+      return state.turnMessageCount > 0
+        ? { tool: "last_words", done: true }
+        : { tool: "last_words", message: "暂无遗言。", done: true };
   }
 }

@@ -145,4 +145,97 @@ describe("@lupus/runtime GameRunner & JsonlEventStore", () => {
     expect(finalView.phase).toBe("GameOver");
     expect(finalView.winner).toBeDefined();
   });
+
+  it("paces AI multi-message speeches at intervals and supports human multi-message pass-mic", async () => {
+    const speechTimestamps: number[] = [];
+    const emittedWolfChats: Array<{ seat: number; message: string }> = [];
+
+    const human = new HumanPlayerController({
+      seat: 1,
+      label: "Human-1",
+      onPrompt: (req) => {
+        const p = req.view.pendingAction!;
+        if (p.tool === "wolf_chat") {
+          const count = p.turnMessageCount ?? 0;
+          if (count === 0) {
+            req.submit({ action: { tool: "wolf_chat", message: "第一句", done: false } });
+          } else if (count === 1) {
+            req.submit({ action: { tool: "wolf_chat", message: "第二句", done: false } });
+          } else {
+            req.submit({ action: { tool: "wolf_chat", done: true } });
+          }
+          return;
+        }
+        req.submit({
+          action:
+            p.tool === "wolf_kill"
+              ? { tool: "wolf_kill", target: p.legalTargets![0]! }
+              : { tool: "day_speak", message: "过" },
+        });
+      },
+    });
+
+    const bot2 = new ScriptedPlayerController({
+      seat: 2,
+      label: "Bot-2",
+      handler: (view, ctx) => {
+        if (view.pendingAction?.tool === "wolf_chat") {
+          return {
+            thought: "只记录一次思考",
+            action: {
+              tool: "wolf_chat",
+              messages: ["收到", "今晚就刀5号"],
+            },
+          };
+        }
+        return { action: ctx.fallback() };
+      },
+    });
+
+    const others = [3, 4, 5, 6].map(
+      (seat) => new ScriptedPlayerController({ seat, label: `Bot-${seat}` }),
+    );
+
+    const runner = new GameRunner({
+      game: {
+        gameId: "chatroom-pacing",
+        presetId: "6p-standard",
+        fixedRoles: ["werewolf", "werewolf", "seer", "witch", "villager", "villager"],
+        seed: 123,
+      },
+      controllers: [human, bot2, ...others],
+      speechIntervalMs: 60,
+    });
+
+    runner.subscribe((ev) => {
+      if (ev.type === "game_event" && ev.event.type === "wolf_chat") {
+        emittedWolfChats.push({ seat: ev.event.seat, message: ev.event.message });
+        if (ev.event.seat === 2) {
+          speechTimestamps.push(Date.now());
+        }
+      }
+    });
+
+    // Seat 1 sends 3 steps (msg1 done:false, msg2 done:false, pass done:true), then seat 2 sends batched 2 msgs
+    await runner.stepOnce();
+    await runner.stepOnce();
+    await runner.stepOnce();
+    await runner.stepOnce();
+
+    expect(emittedWolfChats).toEqual([
+      { seat: 1, message: "第一句" },
+      { seat: 1, message: "第二句" },
+      { seat: 2, message: "收到" },
+      { seat: 2, message: "今晚就刀5号" },
+    ]);
+    expect(speechTimestamps.length).toBe(2);
+    expect(speechTimestamps[1]! - speechTimestamps[0]!).toBeGreaterThanOrEqual(30);
+
+    // Seat 2's private thought should only be recorded once for the batched turn
+    const seat2Thoughts = runner
+      .getGodView()
+      .events.filter((e) => e.type === "player_thought" && e.seat === 2);
+    expect(seat2Thoughts.length).toBe(1);
+    expect(runner.getGodView().phase).toBe("Night_WolfKill");
+  });
 });

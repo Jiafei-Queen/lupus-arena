@@ -24,6 +24,10 @@ export interface PendingAction {
   legalTargets?: SeatId[];
   allowNullTarget?: boolean;
   witchOptions?: WitchOptions;
+  /** Number of chat messages already emitted by this seat in the current speech turn. */
+  turnMessageCount?: number;
+  /** Maximum messages allowed in one speech turn before automatically passing the turn. */
+  maxTurnMessages?: number;
   promptHint: string;
 }
 

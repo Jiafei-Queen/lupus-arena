@@ -86,10 +86,16 @@ export const ToolNameSchema = z.enum([
 ]);
 export type ToolName = z.infer<typeof ToolNameSchema>;
 
+export const SpeechMessagesSchema = z
+  .array(z.string().trim().min(1))
+  .min(1);
+
 export const ActionSchema = z.discriminatedUnion("tool", [
   z.object({
     tool: z.literal("wolf_chat"),
-    message: z.string().trim().min(1),
+    message: z.string().trim().min(1).optional(),
+    messages: SpeechMessagesSchema.optional(),
+    done: z.boolean().optional(),
   }),
   z.object({
     tool: z.literal("wolf_kill"),
@@ -110,7 +116,9 @@ export const ActionSchema = z.discriminatedUnion("tool", [
   }),
   z.object({
     tool: z.literal("day_speak"),
-    message: z.string().trim().min(1),
+    message: z.string().trim().min(1).optional(),
+    messages: SpeechMessagesSchema.optional(),
+    done: z.boolean().optional(),
   }),
   z.object({
     tool: z.literal("cast_vote"),
@@ -118,10 +126,35 @@ export const ActionSchema = z.discriminatedUnion("tool", [
   }),
   z.object({
     tool: z.literal("last_words"),
-    message: z.string().trim().min(1),
+    message: z.string().trim().min(1).optional(),
+    messages: SpeechMessagesSchema.optional(),
+    done: z.boolean().optional(),
   }),
 ]);
 export type Action = z.infer<typeof ActionSchema>;
+
+export type SpeechAction = Extract<
+  Action,
+  { tool: "wolf_chat" | "day_speak" | "last_words" }
+>;
+
+export function isSpeechAction(action: Action): action is SpeechAction {
+  return (
+    action.tool === "wolf_chat" ||
+    action.tool === "day_speak" ||
+    action.tool === "last_words"
+  );
+}
+
+export function extractSpeechMessages(action: SpeechAction): string[] {
+  if (action.messages && action.messages.length > 0) {
+    return action.messages.map((m) => m.trim()).filter((m) => m.length > 0);
+  }
+  if (action.message && action.message.trim().length > 0) {
+    return [action.message.trim()];
+  }
+  return [];
+}
 
 export const TokenUsageSchema = z.object({
   promptTokens: z.number().int().nonnegative(),

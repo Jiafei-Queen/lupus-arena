@@ -1,9 +1,26 @@
-import type { Action, SeatId } from "@lupus/protocol";
+import type { Action, SeatId, ToolName } from "@lupus/protocol";
 import type { HumanPromptRequest } from "@lupus/runtime";
 import { useKeyboard } from "@opentui/react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { TOOL_LABELS } from "../format.ts";
 import { GLYPH, useTheme } from "../theme.ts";
+
+type SpeechTool = "day_speak" | "last_words" | "wolf_chat";
+
+function isSpeechTool(tool: ToolName | undefined): tool is SpeechTool {
+  return tool === "day_speak" || tool === "last_words" || tool === "wolf_chat";
+}
+
+function defaultPassText(tool: SpeechTool): string {
+  switch (tool) {
+    case "day_speak":
+      return "过。";
+    case "last_words":
+      return "暂无遗言。";
+    case "wolf_chat":
+      return "先不说了。";
+  }
+}
 
 interface HumanActionBarProps {
   request: HumanPromptRequest;
@@ -88,10 +105,10 @@ function buildOptions(request: HumanPromptRequest): ActionOption[] {
 export function HumanActionBar({ request }: HumanActionBarProps) {
   const { theme } = useTheme();
   const pending = request.view.pendingAction;
-  const isTextTool =
-    pending?.tool === "day_speak" ||
-    pending?.tool === "last_words" ||
-    pending?.tool === "wolf_chat";
+  const speechTool = isSpeechTool(pending?.tool) ? pending.tool : null;
+  const isTextTool = speechTool !== null;
+  const spokenCount = pending?.turnMessageCount ?? 0;
+  const maxTurnMessages = pending?.maxTurnMessages ?? 8;
 
   const options = useMemo(() => buildOptions(request), [request]);
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -104,17 +121,47 @@ export function HumanActionBar({ request }: HumanActionBarProps) {
     setErrorMsg(null);
   }, [request]);
 
-  const submitAction = (action: Action) => {
-    const res = request.submit({ action });
-    if (!res.ok) {
-      setErrorMsg(res.error);
-    } else {
-      setErrorMsg(null);
-    }
-  };
+  const submitAction = useCallback(
+    (action: Action) => {
+      const res = request.submit({ action });
+      if (!res.ok) {
+        setErrorMsg(res.error);
+      } else {
+        setErrorMsg(null);
+      }
+    },
+    [request],
+  );
+
+  const passMic = useCallback(
+    (includeDraft: boolean) => {
+      if (!speechTool) return;
+      const draft = includeDraft ? textValue.trim() : "";
+      if (draft.length > 0) {
+        submitAction({ tool: speechTool, message: draft, done: true });
+      } else if (spokenCount > 0) {
+        submitAction({ tool: speechTool, done: true });
+      } else {
+        submitAction({
+          tool: speechTool,
+          message: defaultPassText(speechTool),
+          done: true,
+        });
+      }
+    },
+    [speechTool, spokenCount, submitAction, textValue],
+  );
 
   useKeyboard((key) => {
-    if (!pending || isTextTool) return;
+    if (!pending) return;
+
+    if (isTextTool) {
+      if (key.name === "tab" || (key.ctrl && key.name === "d")) {
+        passMic(true);
+      }
+      return;
+    }
+
     if (options.length === 0) return;
 
     if (key.name === "left" || key.name === "h") {
@@ -169,33 +216,69 @@ export function HumanActionBar({ request }: HumanActionBarProps) {
           <strong>{`${GLYPH.target} 轮到你行动`}</strong>
         </span>
         <span fg={theme.ink.muted}>{`  ${request.seat}号  ${TOOL_LABELS[pending.tool]}`}</span>
+        {isTextTool && spokenCount > 0 ? (
+          <span fg={theme.accent.sage}>{`  已发 ${spokenCount}/${maxTurnMessages} 条`}</span>
+        ) : null}
       </text>
       <text fg={theme.ink.secondary}>{pending.promptHint}</text>
 
-      {isTextTool ? (
-        <box flexDirection="row" alignItems="center" gap={1} height={1} marginTop={1}>
-          <text fg={theme.accent.gold}>{GLYPH.selected}</text>
-          <input
-            focused
-            value={textValue}
-            placeholder="输入发言内容，按 Enter 提交..."
-            style={{ flexGrow: 1 }}
-            onInput={setTextValue}
-            onSubmit={(val) => {
-              const trimmed = val.trim();
-              if (!trimmed) {
-                setErrorMsg("发言内容不能为空。");
-                return;
+      {isTextTool && speechTool ? (
+        <box flexDirection="column" marginTop={1}>
+          <box flexDirection="row" alignItems="center" gap={1} height={1}>
+            <text fg={theme.accent.gold}>{GLYPH.selected}</text>
+            <input
+              focused
+              value={textValue}
+              placeholder={
+                spokenCount > 0
+                  ? "继续补充（Enter 发送），或空回车 / Tab 过麦..."
+                  : "输入短句按 Enter 发送（可连发多条），Tab / /pass 过麦..."
               }
-              if (pending.tool === "day_speak") {
-                submitAction({ tool: "day_speak", message: trimmed });
-              } else if (pending.tool === "last_words") {
-                submitAction({ tool: "last_words", message: trimmed });
-              } else if (pending.tool === "wolf_chat") {
-                submitAction({ tool: "wolf_chat", message: trimmed });
+              style={{ flexGrow: 1 }}
+              onInput={setTextValue}
+              onSubmit={(val) => {
+                const trimmed = val.trim();
+                if (trimmed === "/pass" || trimmed === "/过") {
+                  passMic(false);
+                  return;
+                }
+                if (!trimmed) {
+                  if (spokenCount > 0) {
+                    passMic(false);
+                  } else {
+                    setErrorMsg("请输入发言内容，或按 Tab / 输入 /pass 直接过麦。");
+                  }
+                  return;
+                }
+                const autoDone = spokenCount + 1 >= maxTurnMessages;
+                submitAction({
+                  tool: speechTool,
+                  message: trimmed,
+                  done: autoDone,
+                });
+              }}
+            />
+            <box
+              flexShrink={0}
+              paddingLeft={1}
+              paddingRight={1}
+              backgroundColor={
+                spokenCount > 0 ? theme.accent.gold : theme.bg.elevated
               }
-            }}
-          />
+              onMouseDown={() => passMic(true)}
+            >
+              <text
+                fg={spokenCount > 0 ? theme.ink.inverse : theme.ink.secondary}
+              >
+                {spokenCount > 0 ? "过麦 (Tab)" : "直接过 (Tab)"}
+              </text>
+            </box>
+          </box>
+          <text fg={theme.ink.muted}>
+            {spokenCount > 0
+              ? "Enter 继续发送  |  空行 Enter / Tab / /pass 结束发言过麦"
+              : "Enter 发送一条（不会立刻切人）  |  Tab / /pass 过麦"}
+          </text>
         </box>
       ) : (
         <box flexDirection="row" gap={1} flexWrap="wrap" marginTop={1}>

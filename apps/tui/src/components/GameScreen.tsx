@@ -1,6 +1,11 @@
 import { basename, join } from "node:path";
 import { PRESETS } from "@lupus/core";
-import type { GodView, PlayerView, SeatId } from "@lupus/protocol";
+import {
+  isSpeechAction,
+  type GodView,
+  type PlayerView,
+  type SeatId,
+} from "@lupus/protocol";
 import {
   AIPlayerController,
   GameRunner,
@@ -77,7 +82,12 @@ export function GameScreen({
                 submit: (decision) => {
                   const res = req.submit(decision);
                   if (res.ok) {
-                    setHumanPrompt(null);
+                    const staysInTurn =
+                      isSpeechAction(decision.action) &&
+                      decision.action.done === false;
+                    if (!staysInTurn) {
+                      setHumanPrompt(null);
+                    }
                   }
                   return res;
                 },
@@ -118,6 +128,7 @@ export function GameScreen({
       },
       controllers,
       store,
+      speechIntervalMs: 1500,
     });
     runnerRef.current = runner;
 
@@ -135,6 +146,7 @@ export function GameScreen({
         case "awaiting_action": {
           const seats = new Set(rtEvent.pending.actions.map((a) => a.seat));
           setAwaitingSeats(seats);
+          setHumanPrompt((cur) => (cur && !seats.has(cur.seat) ? null : cur));
           setLiveThoughts((prev) => {
             const next = { ...prev };
             for (const s of seats) next[s] = "";
