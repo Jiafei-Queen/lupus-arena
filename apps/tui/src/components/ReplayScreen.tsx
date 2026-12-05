@@ -1,29 +1,61 @@
 import { basename } from "node:path";
 import type { GameEvent, GodSeatInfo, Phase, SeatId } from "@lupus/protocol";
 import { readJsonlReplay, type GameReplayMeta } from "@lupus/runtime";
-import { useKeyboard } from "@opentui/react";
-import { useEffect, useMemo, useState } from "react";
+import { useKeyboard, useTerminalDimensions } from "@opentui/react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  DEFAULT_FEED_HEIGHT,
+  DEFAULT_MESSAGE_ALIGN,
+  DEFAULT_SIDEBAR_POSITION,
+  DEFAULT_SIDEBAR_SPLIT_PERCENT,
+  DEFAULT_SIDEBAR_WIDTH,
+  MIN_FEED_HEIGHT,
+  type MessageAlign,
+  type SidebarPosition,
+  type TuiSettings,
+} from "../config.ts";
 import { PHASE_LABELS } from "../format.ts";
 import { GLYPH, useTheme } from "../theme.ts";
 import { EventFeed } from "./EventFeed.tsx";
 import { InspectorPanel } from "./InspectorPanel.tsx";
 import { SeatList } from "./SeatList.tsx";
-import { KeycapFooter } from "./ui.tsx";
+import {
+  clampFeedHeight,
+  clampSidebarWidth,
+  computeSidebarPaneHeights,
+  computeSidebarSplitPercentFromHeight,
+  computeVerticalDragWidth,
+  KeycapFooter,
+  ResizeHandle,
+} from "./ui.tsx";
 
 interface ReplayScreenProps {
   filePath: string;
   messageWidth: number;
+  messageAlign?: MessageAlign;
   scrollLines: number;
+  sidebarPosition?: SidebarPosition;
+  sidebarWidth?: number;
+  sidebarSplitPercent?: number;
+  feedHeight?: number;
+  onUpdateSettings?: (patch: Partial<TuiSettings>) => void;
   onExitToLobby: () => void;
 }
 
 export function ReplayScreen({
   filePath,
   messageWidth,
+  messageAlign = DEFAULT_MESSAGE_ALIGN,
   scrollLines,
+  sidebarPosition = DEFAULT_SIDEBAR_POSITION,
+  sidebarWidth = DEFAULT_SIDEBAR_WIDTH,
+  sidebarSplitPercent = DEFAULT_SIDEBAR_SPLIT_PERCENT,
+  feedHeight = DEFAULT_FEED_HEIGHT,
+  onUpdateSettings,
   onExitToLobby,
 }: ReplayScreenProps) {
   const { theme, cycleTheme } = useTheme();
+  const { width: termWidth, height: termHeight } = useTerminalDimensions();
   const [meta, setMeta] = useState<GameReplayMeta | null>(null);
   const [allEvents, setAllEvents] = useState<GameEvent[]>([]);
   const [cursor, setCursor] = useState<number>(0);
@@ -33,6 +65,24 @@ export function ReplayScreen({
   const [showThoughts, setShowThoughts] = useState<boolean>(true);
   const [showDetails, setShowDetails] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [liveSidebarWidth, setLiveSidebarWidth] = useState(sidebarWidth);
+  const [liveSplitPercent, setLiveSplitPercent] = useState(sidebarSplitPercent);
+  const [liveFeedHeight, setLiveFeedHeight] = useState(feedHeight);
+
+  useEffect(() => {
+    setLiveSidebarWidth(sidebarWidth);
+  }, [sidebarWidth]);
+  useEffect(() => {
+    setLiveSplitPercent(sidebarSplitPercent);
+  }, [sidebarSplitPercent]);
+  useEffect(() => {
+    setLiveFeedHeight(feedHeight);
+  }, [feedHeight]);
+
+  const widthDragStartRef = useRef(sidebarWidth);
+  const splitDragStartRef = useRef(12);
+  const feedDragStartRef = useRef(20);
 
   useEffect(() => {
     readJsonlReplay(filePath)
@@ -205,6 +255,138 @@ export function ReplayScreen({
     );
   }
 
+  const stageInnerWidth = Math.max(40, termWidth - 2);
+  const stageInnerHeight = Math.max(12, termHeight - 3);
+  const sidebarContentHeight = Math.max(10, stageInnerHeight - 1);
+  const effectiveSidebarWidth = clampSidebarWidth(liveSidebarWidth, stageInnerWidth);
+  const { seatHeight } = computeSidebarPaneHeights(
+    sidebarContentHeight,
+    liveSplitPercent,
+  );
+  const maxFeedRows = Math.max(MIN_FEED_HEIGHT, stageInnerHeight - 1);
+  const effectiveFeedHeight =
+    liveFeedHeight > 0 ? clampFeedHeight(liveFeedHeight, maxFeedRows) : 0;
+
+  const sidebarColumn = (
+    <box
+      width={effectiveSidebarWidth}
+      flexShrink={0}
+      flexDirection="column"
+      paddingBottom={1}
+    >
+      <SeatList
+        seats={seats}
+        selectedSeat={selectedSeat}
+        awaitingSeats={new Set()}
+        height={seatHeight}
+        sidebarWidth={effectiveSidebarWidth}
+        focused={focusPane === "seats"}
+        onSelectSeat={(seat) => setSelectedSeat(seat)}
+        onFocus={() => setFocusPane("seats")}
+      />
+      <ResizeHandle
+        orientation="horizontal"
+        dragLabel={`座位 ${liveSplitPercent}% / 档案 ${100 - liveSplitPercent}%`}
+        onDragStart={() => {
+          splitDragStartRef.current = seatHeight;
+        }}
+        onDragMove={(_, { dy }) => {
+          const nextPct = computeSidebarSplitPercentFromHeight(
+            splitDragStartRef.current + dy,
+            sidebarContentHeight,
+          );
+          setLiveSplitPercent(nextPct);
+        }}
+        onDragEnd={(_, { dy }) => {
+          const nextPct = computeSidebarSplitPercentFromHeight(
+            splitDragStartRef.current + dy,
+            sidebarContentHeight,
+          );
+          setLiveSplitPercent(nextPct);
+          onUpdateSettings?.({ sidebarSplitPercent: nextPct });
+        }}
+      />
+      <InspectorPanel
+        mode="god"
+        selectedSeat={selectedSeat}
+        godSeat={seats.find((s) => s.seat === selectedSeat)}
+        events={visibleEvents}
+        scrollLines={scrollLines}
+        focused={focusPane === "inspector"}
+        onFocus={() => setFocusPane("inspector")}
+      />
+    </box>
+  );
+
+  const verticalHandle = (
+    <box height="100%" flexShrink={0} paddingBottom={1}>
+      <ResizeHandle
+        orientation="vertical"
+        onDragStart={() => {
+          widthDragStartRef.current = effectiveSidebarWidth;
+        }}
+        onDragMove={(_, { dx }) => {
+          const nextWidth = computeVerticalDragWidth(
+            widthDragStartRef.current,
+            dx,
+            sidebarPosition,
+            stageInnerWidth,
+          );
+          setLiveSidebarWidth(nextWidth);
+        }}
+        onDragEnd={(_, { dx }) => {
+          const nextWidth = computeVerticalDragWidth(
+            widthDragStartRef.current,
+            dx,
+            sidebarPosition,
+            stageInnerWidth,
+          );
+          setLiveSidebarWidth(nextWidth);
+          onUpdateSettings?.({ sidebarWidth: nextWidth });
+        }}
+      />
+    </box>
+  );
+
+  const mainColumn = (
+    <box flexGrow={1} flexDirection="column">
+      <EventFeed
+        events={visibleEvents}
+        seats={seats}
+        showThoughts={showThoughts}
+        showDetails={showDetails}
+        messageWidth={messageWidth}
+        messageAlign={messageAlign}
+        scrollLines={scrollLines}
+        height={effectiveFeedHeight > 0 ? effectiveFeedHeight : undefined}
+        focused={focusPane === "feed"}
+        title={`回放  ${basename(filePath)}`}
+        onFocus={() => setFocusPane("feed")}
+      />
+      <ResizeHandle
+        orientation="horizontal"
+        dragLabel={
+          effectiveFeedHeight > 0
+            ? `聊天框 ${effectiveFeedHeight}行`
+            : "聊天框 自动"
+        }
+        onDragStart={() => {
+          feedDragStartRef.current =
+            effectiveFeedHeight > 0 ? effectiveFeedHeight : maxFeedRows;
+        }}
+        onDragMove={(_, { dy }) => {
+          const nextH = clampFeedHeight(feedDragStartRef.current + dy, maxFeedRows);
+          setLiveFeedHeight(nextH);
+        }}
+        onDragEnd={(_, { dy }) => {
+          const nextH = clampFeedHeight(feedDragStartRef.current + dy, maxFeedRows);
+          setLiveFeedHeight(nextH);
+          onUpdateSettings?.({ feedHeight: nextH });
+        }}
+      />
+    </box>
+  );
+
   return (
     <box
       flexDirection="column"
@@ -254,7 +436,7 @@ export function ReplayScreen({
         </text>
       </box>
 
-      {/* Main 2-Column Floating Stage */}
+      {/* Main 2-Column Floating Stage (sidebar left|right + drag-to-resize gutters) */}
       <box
         flexDirection="row"
         flexGrow={1}
@@ -263,39 +445,20 @@ export function ReplayScreen({
         paddingLeft={1}
         paddingRight={1}
         paddingTop={1}
-        paddingBottom={1}
-        gap={1}
       >
-        <box width={34} flexShrink={0} flexDirection="column" gap={1}>
-          <SeatList
-            seats={seats}
-            selectedSeat={selectedSeat}
-            awaitingSeats={new Set()}
-            focused={focusPane === "seats"}
-            onSelectSeat={(seat) => setSelectedSeat(seat)}
-            onFocus={() => setFocusPane("seats")}
-          />
-          <InspectorPanel
-            mode="god"
-            selectedSeat={selectedSeat}
-            godSeat={seats.find((s) => s.seat === selectedSeat)}
-            events={visibleEvents}
-            scrollLines={scrollLines}
-            focused={focusPane === "inspector"}
-            onFocus={() => setFocusPane("inspector")}
-          />
-        </box>
-        <EventFeed
-          events={visibleEvents}
-          seats={seats}
-          showThoughts={showThoughts}
-          showDetails={showDetails}
-          messageWidth={messageWidth}
-          scrollLines={scrollLines}
-          focused={focusPane === "feed"}
-          title={`回放  ${basename(filePath)}`}
-          onFocus={() => setFocusPane("feed")}
-        />
+        {sidebarPosition === "left" ? (
+          <>
+            {sidebarColumn}
+            {verticalHandle}
+            {mainColumn}
+          </>
+        ) : (
+          <>
+            {mainColumn}
+            {verticalHandle}
+            {sidebarColumn}
+          </>
+        )}
       </box>
 
       {/* Borderless Keycap Footer */}

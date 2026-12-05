@@ -4,17 +4,29 @@ import { useKeyboard } from "@opentui/react";
 import { useState, type ReactNode } from "react";
 import {
   listReplayFiles,
+  MAX_CHAT_INPUT_HEIGHT,
+  MAX_FEED_HEIGHT,
   MAX_MESSAGE_WIDTH,
   MAX_SCROLL_LINES,
+  MAX_SIDEBAR_SPLIT_PERCENT,
+  MAX_SIDEBAR_WIDTH,
   MESSAGE_WIDTH_STEP,
+  MIN_CHAT_INPUT_HEIGHT,
+  MIN_FEED_HEIGHT,
   MIN_MESSAGE_WIDTH,
   MIN_SCROLL_LINES,
+  MIN_SIDEBAR_SPLIT_PERCENT,
+  MIN_SIDEBAR_WIDTH,
+  SIDEBAR_SPLIT_STEP,
+  SIDEBAR_WIDTH_STEP,
   type GameLaunchConfig,
   type LineupProfile,
+  type MessageAlign,
+  type SidebarPosition,
   type TuiSettings,
 } from "../config.ts";
 import { GLYPH, THEME_IDS, useTheme } from "../theme.ts";
-import { KeycapFooter, PaneHeader } from "./ui.tsx";
+import { KeycapFooter } from "./ui.tsx";
 
 interface LobbyProps {
   profiles: LineupProfile[];
@@ -26,16 +38,34 @@ interface LobbyProps {
 }
 
 const PRESET_IDS: PresetId[] = ["6p-standard", "9p-standard"];
+const MESSAGE_ALIGNS: MessageAlign[] = ["left", "center", "right"];
+const MESSAGE_ALIGN_LABELS: Record<MessageAlign, string> = {
+  left: "靠左",
+  center: "居中",
+  right: "靠右",
+};
+const SIDEBAR_POSITION_LABELS: Record<SidebarPosition, string> = {
+  left: "左侧",
+  right: "右侧",
+};
+
+type LobbyTab = "game" | "tui";
 
 type MenuRow =
   | "preset"
   | "mode"
   | "humanSeat"
   | "profile"
+  | "saveReplay"
   | "theme"
+  | "messageAlign"
   | "messageWidth"
   | "scrollLines"
-  | "saveReplay"
+  | "sidebarPosition"
+  | "sidebarWidth"
+  | "sidebarSplitPercent"
+  | "chatInputHeight"
+  | "feedHeight"
   | "start"
   | "replay";
 
@@ -48,6 +78,7 @@ export function Lobby({
   onQuit,
 }: LobbyProps) {
   const { theme, themeId, cycleTheme } = useTheme();
+  const [activeTab, setActiveTab] = useState<LobbyTab>("game");
   const [cursor, setCursor] = useState<number>(0);
 
   const {
@@ -58,7 +89,13 @@ export function Lobby({
     profileId,
     saveReplay,
     messageWidth,
+    messageAlign,
     scrollLines,
+    sidebarPosition,
+    sidebarWidth,
+    sidebarSplitPercent,
+    chatInputHeight,
+    feedHeight,
   } = settings;
 
   const profileIndex = Math.max(
@@ -72,21 +109,53 @@ export function Lobby({
   const selectedProfile = profiles[profileIndex] ?? profiles[0]!;
   const themeIndex = THEME_IDS.indexOf(themeId) + 1;
 
-  const rows: MenuRow[] = [
+  const gameRows: MenuRow[] = [
     "preset",
     "mode",
     ...(mode === "human" ? (["humanSeat"] as const) : []),
     "profile",
+    "saveReplay",
+  ];
+
+  const tuiRows: MenuRow[] = [
     "theme",
+    "messageAlign",
     "messageWidth",
     "scrollLines",
-    "saveReplay",
+    "sidebarPosition",
+    "sidebarWidth",
+    "sidebarSplitPercent",
+    "chatInputHeight",
+    "feedHeight",
+  ];
+
+  const tabRows = activeTab === "game" ? gameRows : tuiRows;
+  const rows: MenuRow[] = [
+    ...tabRows,
     "start",
     ...(replays.length > 0 ? (["replay"] as const) : []),
   ];
 
-  const activeRow = rows[Math.min(cursor, rows.length - 1)] ?? "start";
+  const safeCursor = Math.min(cursor, rows.length - 1);
+  const activeRow = rows[safeCursor] ?? "start";
   const isConfigFocused = activeRow !== "start" && activeRow !== "replay";
+
+  const switchTab = (nextTab: LobbyTab) => {
+    if (nextTab === activeTab) return;
+    setActiveTab(nextTab);
+    setCursor(0);
+  };
+
+  const launchGame = () => {
+    onStartGame({
+      presetId,
+      mode,
+      humanSeat: clampedHumanSeat,
+      humanName: humanName || "玩家",
+      profileId: selectedProfile.id,
+      saveReplay,
+    });
+  };
 
   const cycleRow = (row: MenuRow, dir: -1 | 1, wrapNumeric = false) => {
     switch (row) {
@@ -114,9 +183,19 @@ export function Lobby({
         onUpdateSettings({ profileId: nextProfile.id });
         break;
       }
+      case "saveReplay":
+        onUpdateSettings({ saveReplay: !saveReplay });
+        break;
       case "theme":
         cycleTheme(dir);
         break;
+      case "messageAlign": {
+        const idx = MESSAGE_ALIGNS.indexOf(messageAlign);
+        const next =
+          MESSAGE_ALIGNS[(idx + dir + MESSAGE_ALIGNS.length) % MESSAGE_ALIGNS.length]!;
+        onUpdateSettings({ messageAlign: next });
+        break;
+      }
       case "messageWidth": {
         let nextWidth = messageWidth + dir * MESSAGE_WIDTH_STEP;
         if (wrapNumeric && dir > 0 && messageWidth >= MAX_MESSAGE_WIDTH) {
@@ -143,9 +222,71 @@ export function Lobby({
         onUpdateSettings({ scrollLines: nextLines });
         break;
       }
-      case "saveReplay":
-        onUpdateSettings({ saveReplay: !saveReplay });
+      case "sidebarPosition":
+        onUpdateSettings({
+          sidebarPosition: sidebarPosition === "left" ? "right" : "left",
+        });
         break;
+      case "sidebarWidth": {
+        let nextWidth = sidebarWidth + dir * SIDEBAR_WIDTH_STEP;
+        if (wrapNumeric && dir > 0 && sidebarWidth >= MAX_SIDEBAR_WIDTH) {
+          nextWidth = MIN_SIDEBAR_WIDTH;
+        } else {
+          nextWidth = Math.max(
+            MIN_SIDEBAR_WIDTH,
+            Math.min(MAX_SIDEBAR_WIDTH, nextWidth),
+          );
+        }
+        onUpdateSettings({ sidebarWidth: nextWidth });
+        break;
+      }
+      case "sidebarSplitPercent": {
+        let nextPercent = sidebarSplitPercent + dir * SIDEBAR_SPLIT_STEP;
+        if (
+          wrapNumeric &&
+          dir > 0 &&
+          sidebarSplitPercent >= MAX_SIDEBAR_SPLIT_PERCENT
+        ) {
+          nextPercent = MIN_SIDEBAR_SPLIT_PERCENT;
+        } else {
+          nextPercent = Math.max(
+            MIN_SIDEBAR_SPLIT_PERCENT,
+            Math.min(MAX_SIDEBAR_SPLIT_PERCENT, nextPercent),
+          );
+        }
+        onUpdateSettings({ sidebarSplitPercent: nextPercent });
+        break;
+      }
+      case "chatInputHeight": {
+        let nextHeight = chatInputHeight + dir;
+        if (wrapNumeric && dir > 0 && chatInputHeight >= MAX_CHAT_INPUT_HEIGHT) {
+          nextHeight = MIN_CHAT_INPUT_HEIGHT;
+        } else {
+          nextHeight = Math.max(
+            MIN_CHAT_INPUT_HEIGHT,
+            Math.min(MAX_CHAT_INPUT_HEIGHT, nextHeight),
+          );
+        }
+        onUpdateSettings({ chatInputHeight: nextHeight });
+        break;
+      }
+      case "feedHeight": {
+        let nextHeight: number;
+        if (feedHeight === 0) {
+          nextHeight = dir > 0 ? MIN_FEED_HEIGHT : 0;
+        } else {
+          const candidate = feedHeight + dir * 2;
+          if (candidate < MIN_FEED_HEIGHT) {
+            nextHeight = 0;
+          } else if (wrapNumeric && dir > 0 && feedHeight >= MAX_FEED_HEIGHT) {
+            nextHeight = 0;
+          } else {
+            nextHeight = Math.min(MAX_FEED_HEIGHT, candidate);
+          }
+        }
+        onUpdateSettings({ feedHeight: nextHeight });
+        break;
+      }
       case "start":
       case "replay":
         break;
@@ -155,6 +296,18 @@ export function Lobby({
   useKeyboard((key) => {
     if (key.name === "q" || key.name === "escape") {
       onQuit();
+      return;
+    }
+    if (key.name === "tab") {
+      switchTab(activeTab === "game" ? "tui" : "game");
+      return;
+    }
+    if (key.name === "1") {
+      switchTab("game");
+      return;
+    }
+    if (key.name === "2") {
+      switchTab("tui");
       return;
     }
     if (key.name === "c") {
@@ -179,14 +332,7 @@ export function Lobby({
     }
     if (key.name === "return" || key.name === "space") {
       if (activeRow === "start") {
-        onStartGame({
-          presetId,
-          mode,
-          humanSeat: clampedHumanSeat,
-          humanName: humanName || "玩家",
-          profileId: selectedProfile.id,
-          saveReplay,
-        });
+        launchGame();
       } else if (activeRow === "replay" && replays[0]) {
         onOpenReplay(replays[0].path);
       } else {
@@ -202,6 +348,7 @@ export function Lobby({
     extra?: ReactNode,
   ) => {
     const selected = activeRow === row;
+    const rowIdx = rows.indexOf(row);
     return (
       <box
         key={row}
@@ -212,15 +359,27 @@ export function Lobby({
         height={1}
         paddingRight={2}
         backgroundColor={selected ? theme.bg.elevated : undefined}
+        onMouseDown={() => {
+          if (rowIdx < 0) return;
+          if (selected) {
+            cycleRow(row, 1, true);
+          } else {
+            setCursor(rowIdx);
+          }
+        }}
       >
         <box flexDirection="row" alignItems="center">
-          <text fg={selected ? theme.border.focus : theme.bg.panel}>
+          <text selectable={false} fg={selected ? theme.border.focus : theme.bg.panel}>
             {selected ? `${GLYPH.bar} ` : "  "}
           </text>
-          <text fg={selected ? theme.ink.primary : theme.ink.muted} width={11}>
+          <text
+            selectable={false}
+            fg={selected ? theme.ink.primary : theme.ink.muted}
+            width={12}
+          >
             {selected ? <strong>{label}</strong> : label}
           </text>
-          <text>
+          <text selectable={false}>
             {selected ? (
               <span fg={theme.ink.muted}>{`${GLYPH.prev} `}</span>
             ) : (
@@ -259,7 +418,7 @@ export function Lobby({
         paddingLeft={2}
         paddingRight={2}
       >
-        <box flexDirection="column" width="100%" maxWidth={70} gap={1}>
+        <box flexDirection="column" width="100%" maxWidth={72} gap={1}>
           {/* Hero Wordmark Block */}
           <box
             flexDirection="column"
@@ -282,23 +441,66 @@ export function Lobby({
             </text>
           </box>
 
-          {/* Floating Configuration Card (Borderless Tonal Slab) */}
+          {/* Floating Configuration Card split into 2 tabs: 游戏 | TUI 设置 */}
           <box
             backgroundColor={theme.bg.panel}
             flexDirection="column"
             flexShrink={0}
           >
-            <PaneHeader
-              title="对局配置"
-              focused={isConfigFocused}
-              right={
-                <text>
-                  <span bg={theme.bg.canvas} fg={theme.ink.secondary}>
-                    {` ${seatCount}人 · ${ruleLabel} `}
-                  </span>
-                </text>
-              }
-            />
+            {/* Segmented Tab Bar Header */}
+            <box
+              flexShrink={0}
+              height={1}
+              backgroundColor={isConfigFocused ? theme.bg.elevated : theme.bg.surface}
+              paddingRight={1}
+              flexDirection="row"
+              justifyContent="space-between"
+              alignItems="center"
+            >
+              <box flexDirection="row" alignItems="center" gap={1}>
+                <box
+                  flexShrink={0}
+                  onMouseDown={() => switchTab("game")}
+                >
+                  <text selectable={false}>
+                    <span
+                      bg={activeTab === "game" ? theme.accent.gold : theme.bg.surface}
+                      fg={activeTab === "game" ? theme.ink.inverse : theme.ink.muted}
+                    >
+                      {activeTab === "game" ? (
+                        <strong>{` ${GLYPH.selected} 1 游戏 `}</strong>
+                      ) : (
+                        "   1 游戏 "
+                      )}
+                    </span>
+                  </text>
+                </box>
+                <box
+                  flexShrink={0}
+                  onMouseDown={() => switchTab("tui")}
+                >
+                  <text selectable={false}>
+                    <span
+                      bg={activeTab === "tui" ? theme.accent.gold : theme.bg.surface}
+                      fg={activeTab === "tui" ? theme.ink.inverse : theme.ink.muted}
+                    >
+                      {activeTab === "tui" ? (
+                        <strong>{` ${GLYPH.selected} 2 TUI 设置 `}</strong>
+                      ) : (
+                        "   2 TUI 设置 "
+                      )}
+                    </span>
+                  </text>
+                </box>
+              </box>
+              <text selectable={false}>
+                <span bg={theme.bg.canvas} fg={theme.ink.secondary}>
+                  {activeTab === "game"
+                    ? ` ${seatCount}人 · ${ruleLabel} `
+                    : " Tab 切页 · 布局可拖拽 "}
+                </span>
+              </text>
+            </box>
 
             <box
               flexDirection="column"
@@ -306,119 +508,166 @@ export function Lobby({
               paddingBottom={1}
               gap={0}
             >
-              {renderRow(
-                "preset",
-                "预设规则",
-                preset.name,
-                <text fg={theme.ink.muted}>{ruleLabel}</text>,
-              )}
-              {renderRow(
-                "mode",
-                "游玩模式",
-                mode === "spectator"
-                  ? "纯 AI 观战（上帝视角）"
-                  : "玩家下场（沉浸视角）",
-                <text>
-                  <span
-                    bg={
-                      mode === "spectator"
-                        ? theme.accentTint.slateBlue
-                        : theme.accentTint.sage
-                    }
-                    fg={
-                      mode === "spectator"
-                        ? theme.accent.slateBlue
-                        : theme.accent.sage
-                    }
-                  >
-                    {mode === "spectator" ? " 观战 " : " 参战 "}
-                  </span>
-                </text>,
-              )}
-              {mode === "human"
-                ? renderRow(
-                    "humanSeat",
-                    "玩家座位",
-                    `${clampedHumanSeat} 号位`,
-                    <text fg={theme.ink.muted}>{`1–${seatCount} 号`}</text>,
-                  )
-                : null}
-              {renderRow(
-                "profile",
-                "AI 阵容",
-                selectedProfile.name,
-                <text>
-                  <span
-                    bg={
-                      selectedProfile.mode === "ai"
-                        ? theme.accentTint.plum
-                        : theme.bg.surface
-                    }
-                    fg={
-                      selectedProfile.mode === "ai"
-                        ? theme.accent.plum
-                        : theme.ink.muted
-                    }
-                  >
-                    {selectedProfile.mode === "ai" ? " LLM " : " DEMO "}
-                  </span>
-                </text>,
-              )}
+              {activeTab === "game" ? (
+                <>
+                  {renderRow(
+                    "preset",
+                    "预设规则",
+                    preset.name,
+                    <text fg={theme.ink.muted}>{ruleLabel}</text>,
+                  )}
+                  {renderRow(
+                    "mode",
+                    "游玩模式",
+                    mode === "spectator"
+                      ? "纯 AI 观战（上帝视角）"
+                      : "玩家下场（沉浸视角）",
+                    <text>
+                      <span
+                        bg={
+                          mode === "spectator"
+                            ? theme.accentTint.slateBlue
+                            : theme.accentTint.sage
+                        }
+                        fg={
+                          mode === "spectator"
+                            ? theme.accent.slateBlue
+                            : theme.accent.sage
+                        }
+                      >
+                        {mode === "spectator" ? " 观战 " : " 参战 "}
+                      </span>
+                    </text>,
+                  )}
+                  {mode === "human"
+                    ? renderRow(
+                        "humanSeat",
+                        "玩家座位",
+                        `${clampedHumanSeat} 号位`,
+                        <text fg={theme.ink.muted}>{`1–${seatCount} 号`}</text>,
+                      )
+                    : null}
+                  {renderRow(
+                    "profile",
+                    "AI 阵容",
+                    selectedProfile.name,
+                    <text>
+                      <span
+                        bg={
+                          selectedProfile.mode === "ai"
+                            ? theme.accentTint.plum
+                            : theme.bg.surface
+                        }
+                        fg={
+                          selectedProfile.mode === "ai"
+                            ? theme.accent.plum
+                            : theme.ink.muted
+                        }
+                      >
+                        {selectedProfile.mode === "ai" ? " LLM " : " DEMO "}
+                      </span>
+                    </text>,
+                  )}
 
-              {/* Profile Description Inset Note (wraps cleanly, never truncates) */}
-              <box
-                flexShrink={0}
-                marginLeft={2}
-                marginRight={2}
-                marginBottom={1}
-                paddingLeft={2}
-                paddingRight={2}
-                backgroundColor={theme.bg.thoughtTint}
-              >
-                <text fg={theme.ink.secondary}>{selectedProfile.description}</text>
-              </box>
+                  {/* Profile Description Inset Note */}
+                  <box
+                    flexShrink={0}
+                    marginLeft={2}
+                    marginRight={2}
+                    marginBottom={1}
+                    paddingLeft={2}
+                    paddingRight={2}
+                    backgroundColor={theme.bg.thoughtTint}
+                  >
+                    <text fg={theme.ink.secondary}>{selectedProfile.description}</text>
+                  </box>
 
-              {renderRow(
-                "theme",
-                "主题配色",
-                theme.name,
-                <text>
-                  <span fg={theme.accent.gold}>{`${GLYPH.swatch} `}</span>
-                  <span fg={theme.accent.crimson}>{`${GLYPH.swatch} `}</span>
-                  <span fg={theme.accent.sage}>{`${GLYPH.swatch} `}</span>
-                  <span fg={theme.accent.slateBlue}>{`${GLYPH.swatch} `}</span>
-                  <span fg={theme.accent.plum}>{`${GLYPH.swatch}  `}</span>
-                  <span fg={theme.ink.muted}>{`${themeIndex}/${THEME_IDS.length}`}</span>
-                </text>,
-              )}
-              {renderRow(
-                "messageWidth",
-                "消息宽度",
-                `${messageWidth} 字符`,
-                <text fg={theme.ink.muted}>
-                  {`${MIN_MESSAGE_WIDTH}–${MAX_MESSAGE_WIDTH} · ±${MESSAGE_WIDTH_STEP}`}
-                </text>,
-              )}
-              {renderRow(
-                "scrollLines",
-                "滚动行数",
-                `${scrollLines} 行/次`,
-                <text fg={theme.ink.muted}>
-                  {`${MIN_SCROLL_LINES}–${MAX_SCROLL_LINES} 行`}
-                </text>,
-              )}
-              {renderRow(
-                "saveReplay",
-                "保存回放",
-                saveReplay ? "开启" : "关闭",
-                <text fg={theme.ink.muted}>
-                  {saveReplay ? "./replays/*.jsonl" : "仅内存"}
-                </text>,
+                  {renderRow(
+                    "saveReplay",
+                    "保存回放",
+                    saveReplay ? "开启" : "关闭",
+                    <text fg={theme.ink.muted}>
+                      {saveReplay ? "./replays/*.jsonl" : "仅内存"}
+                    </text>,
+                  )}
+                </>
+              ) : (
+                <>
+                  {renderRow(
+                    "theme",
+                    "主题配色",
+                    theme.name,
+                    <text>
+                      <span fg={theme.accent.gold}>{`${GLYPH.swatch} `}</span>
+                      <span fg={theme.accent.crimson}>{`${GLYPH.swatch} `}</span>
+                      <span fg={theme.accent.sage}>{`${GLYPH.swatch} `}</span>
+                      <span fg={theme.accent.slateBlue}>{`${GLYPH.swatch} `}</span>
+                      <span fg={theme.accent.plum}>{`${GLYPH.swatch}  `}</span>
+                      <span fg={theme.ink.muted}>{`${themeIndex}/${THEME_IDS.length}`}</span>
+                    </text>,
+                  )}
+                  {renderRow(
+                    "messageAlign",
+                    "消息对齐",
+                    MESSAGE_ALIGN_LABELS[messageAlign],
+                    <text fg={theme.ink.muted}>{"靠左 · 居中 · 靠右"}</text>,
+                  )}
+                  {renderRow(
+                    "messageWidth",
+                    "消息宽度",
+                    `${messageWidth} 字符`,
+                    <text fg={theme.ink.muted}>
+                      {`${MIN_MESSAGE_WIDTH}–${MAX_MESSAGE_WIDTH} · ±${MESSAGE_WIDTH_STEP}`}
+                    </text>,
+                  )}
+                  {renderRow(
+                    "scrollLines",
+                    "滚动行数",
+                    `${scrollLines} 行/次`,
+                    <text fg={theme.ink.muted}>
+                      {`${MIN_SCROLL_LINES}–${MAX_SCROLL_LINES} 行`}
+                    </text>,
+                  )}
+                  {renderRow(
+                    "sidebarPosition",
+                    "侧边栏位置",
+                    SIDEBAR_POSITION_LABELS[sidebarPosition],
+                    <text fg={theme.ink.muted}>{"左侧 | 右侧"}</text>,
+                  )}
+                  {renderRow(
+                    "sidebarWidth",
+                    "侧边栏宽度",
+                    `${sidebarWidth} 列`,
+                    <text fg={theme.ink.muted}>
+                      {`${MIN_SIDEBAR_WIDTH}–${MAX_SIDEBAR_WIDTH} · 对局可拖拽`}
+                    </text>,
+                  )}
+                  {renderRow(
+                    "sidebarSplitPercent",
+                    "侧栏上下比",
+                    `${sidebarSplitPercent}% / ${100 - sidebarSplitPercent}%`,
+                    <text fg={theme.ink.muted}>{"座位/档案 · 可拖拽"}</text>,
+                  )}
+                  {renderRow(
+                    "chatInputHeight",
+                    "聊天框高度",
+                    `${chatInputHeight} 行`,
+                    <text fg={theme.ink.muted}>
+                      {`${MIN_CHAT_INPUT_HEIGHT}–${MAX_CHAT_INPUT_HEIGHT} · 发言可拖拽`}
+                    </text>,
+                  )}
+                  {renderRow(
+                    "feedHeight",
+                    "消息区高度",
+                    feedHeight === 0 ? "自动占满" : `${feedHeight} 行`,
+                    <text fg={theme.ink.muted}>{"0=自动 · 底边可拖拽"}</text>,
+                  )}
+                </>
               )}
             </box>
           </box>
 
-          {/* Floating Action Deck (Naturally separated by canvas gap, zero hairlines) */}
+          {/* Floating Action Deck */}
           <box flexDirection="column" flexShrink={0} gap={1}>
             <box
               height={1}
@@ -429,8 +678,10 @@ export function Lobby({
               backgroundColor={
                 activeRow === "start" ? theme.accent.gold : theme.bg.dayTint
               }
+              onMouseDown={launchGame}
             >
               <text
+                selectable={false}
                 fg={
                   activeRow === "start" ? theme.ink.inverse : theme.accent.gold
                 }
@@ -442,6 +693,7 @@ export function Lobby({
                 </strong>
               </text>
               <text
+                selectable={false}
                 fg={
                   activeRow === "start" ? theme.ink.inverse : theme.ink.muted
                 }
@@ -460,8 +712,11 @@ export function Lobby({
                 backgroundColor={
                   activeRow === "replay" ? theme.bg.elevated : theme.bg.panel
                 }
+                onMouseDown={() => {
+                  if (replays[0]) onOpenReplay(replays[0].path);
+                }}
               >
-                <text>
+                <text selectable={false}>
                   <span
                     fg={
                       activeRow === "replay"
@@ -469,7 +724,7 @@ export function Lobby({
                         : theme.ink.faint
                     }
                   >
-                    {activeRow === "replay" ? `${GLYPH.bar} ` : `${GLYPH.bar} `}
+                    {`${GLYPH.bar} `}
                   </span>
                   <span
                     fg={
@@ -485,7 +740,7 @@ export function Lobby({
                     )}
                   </span>
                 </text>
-                <text>
+                <text selectable={false}>
                   <span bg={theme.bg.surface} fg={theme.ink.secondary}>
                     {` ${replays[0]!.name} `}
                   </span>
@@ -499,6 +754,7 @@ export function Lobby({
       {/* Borderless Keycap Footer */}
       <KeycapFooter
         items={[
+          { key: "Tab", label: "游戏/TUI" },
           { key: "↑↓", label: "选择" },
           { key: "←→", label: "切换" },
           { key: "c", label: "主题" },

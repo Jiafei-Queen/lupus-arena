@@ -1,0 +1,378 @@
+import { describe, expect, test } from "bun:test";
+import type { GameEvent, GodSeatInfo } from "@lupus/protocol";
+import { testRender } from "@opentui/react/test-utils";
+import { act, useState } from "react";
+import { EventFeed } from "../components/EventFeed.tsx";
+import { GameScreen } from "../components/GameScreen.tsx";
+import { Lobby } from "../components/Lobby.tsx";
+import {
+  clampChatInputHeight,
+  clampFeedHeight,
+  clampSidebarWidth,
+  computeSidebarPaneHeights,
+  computeSidebarSplitPercentFromHeight,
+  computeVerticalDragWidth,
+  ResizeHandle,
+} from "../components/ui.tsx";
+import {
+  DEFAULT_TUI_SETTINGS,
+  type GameLaunchConfig,
+  type LineupProfile,
+  type TuiSettings,
+} from "../config.ts";
+import { ThemeProvider } from "../theme.ts";
+
+const SAMPLE_PROFILES: LineupProfile[] = [
+  {
+    id: "demo",
+    name: "Demo 演示机器人",
+    description: "测试用机器人",
+    mode: "demo",
+  },
+];
+
+const SAMPLE_SEATS: GodSeatInfo[] = [
+  { seat: 1, name: "Demo-1", kind: "ai", alive: true, role: "seer", camp: "villagers" },
+  { seat: 2, name: "Demo-2", kind: "ai", alive: true, role: "werewolf", camp: "werewolves" },
+];
+
+const SAMPLE_EVENTS: GameEvent[] = [
+  {
+    seq: 1,
+    day: 1,
+    phase: "Day_Discuss",
+    timestamp: "2026-01-01T00:00:00.000Z",
+    visibility: { scope: "public" },
+    type: "day_speech",
+    seat: 1,
+    message: "HELLO_ALIGN_MARKER",
+    isPK: false,
+  },
+];
+
+describe("@lupus/tui layout math, tabs, alignment, and drag handles", () => {
+  test("computes clamped sidebar widths, right-sidebar drag inversion, and pane heights", () => {
+    expect(clampSidebarWidth(34, 120)).toBe(34);
+    expect(clampSidebarWidth(10, 120)).toBe(22);
+    expect(clampSidebarWidth(100, 120)).toBe(64);
+    // Leaves at least 30 cols for main pane + 1 col for vertical handle
+    expect(clampSidebarWidth(64, 70)).toBe(39);
+
+    // Left sidebar: dragging right (+6) widens sidebar
+    expect(computeVerticalDragWidth(34, 6, "left", 120)).toBe(40);
+    // Right sidebar: dragging left (-6) widens sidebar, dragging right (+6) narrows it
+    expect(computeVerticalDragWidth(34, -6, "right", 120)).toBe(40);
+    expect(computeVerticalDragWidth(34, 6, "right", 120)).toBe(28);
+
+    // Sidebar vertical split
+    const split50 = computeSidebarPaneHeights(31, 50);
+    expect(split50.seatHeight).toBe(15);
+    expect(split50.inspectorHeight).toBe(15);
+
+    const split30 = computeSidebarPaneHeights(31, 30);
+    expect(split30.seatHeight).toBe(9);
+    expect(split30.inspectorHeight).toBe(21);
+
+    expect(computeSidebarSplitPercentFromHeight(18, 31)).toBe(60);
+    expect(computeSidebarSplitPercentFromHeight(1, 31)).toBe(20);
+    expect(computeSidebarSplitPercentFromHeight(30, 31)).toBe(80);
+
+    // Chat input height clamping
+    expect(clampChatInputHeight(5, 30)).toBe(5);
+    expect(clampChatInputHeight(20, 30)).toBe(12);
+    expect(clampChatInputHeight(10, 15)).toBe(4);
+
+    // Feed height clamping & snap-to-auto near bottom
+    expect(clampFeedHeight(0, 30)).toBe(0);
+    expect(clampFeedHeight(15, 30)).toBe(15);
+    expect(clampFeedHeight(29, 30)).toBe(0);
+    expect(clampFeedHeight(3, 30)).toBe(6);
+  });
+
+  test("Lobby splits settings into 游戏 and TUI 设置 tabs and edits alignment & sidebar position", async () => {
+    let latestSettings: TuiSettings = { ...DEFAULT_TUI_SETTINGS };
+
+    function Harness() {
+      const [settings, setSettings] = useState<TuiSettings>(DEFAULT_TUI_SETTINGS);
+      return (
+        <ThemeProvider
+          themeId={settings.theme}
+          onChangeTheme={(theme) => {
+            setSettings((prev) => {
+              const next = { ...prev, theme };
+              latestSettings = next;
+              return next;
+            });
+          }}
+        >
+          <Lobby
+            profiles={SAMPLE_PROFILES}
+            settings={settings}
+            onUpdateSettings={(patch) => {
+              setSettings((prev) => {
+                const next = { ...prev, ...patch };
+                latestSettings = next;
+                return next;
+              });
+            }}
+            onStartGame={() => {}}
+            onOpenReplay={() => {}}
+            onQuit={() => {}}
+          />
+        </ThemeProvider>
+      );
+    }
+
+    const setup = await testRender(<Harness />, { width: 100, height: 34 });
+    try {
+      await setup.renderOnce();
+      const gameFrame = setup.captureCharFrame();
+      expect(gameFrame).toContain("1 游戏");
+      expect(gameFrame).toContain("2 TUI 设置");
+      expect(gameFrame).toContain("预设规则");
+      expect(gameFrame).not.toContain("消息对齐");
+      expect(gameFrame).not.toContain("侧边栏位置");
+
+      // Switch to TUI 设置 tab using Tab key
+      await act(async () => {
+        setup.mockInput.pressTab();
+      });
+      await setup.renderOnce();
+      const tuiFrame = setup.captureCharFrame();
+      expect(tuiFrame).toContain("消息对齐");
+      expect(tuiFrame).toContain("侧边栏位置");
+      expect(tuiFrame).toContain("侧边栏宽度");
+      expect(tuiFrame).toContain("侧栏上下比");
+      expect(tuiFrame).toContain("聊天框高度");
+      expect(tuiFrame).not.toContain("预设规则");
+
+      // Move down to 消息对齐 (index 1) and cycle left -> center -> right
+      await act(async () => {
+        setup.mockInput.pressArrow("down");
+      });
+      await act(async () => {
+        setup.mockInput.pressArrow("right");
+      });
+      expect(latestSettings.messageAlign).toBe("center");
+      await act(async () => {
+        setup.mockInput.pressArrow("right");
+      });
+      expect(latestSettings.messageAlign).toBe("right");
+
+      // Move down 3 rows to 侧边栏位置 (index 4) and toggle left -> right
+      await act(async () => {
+        setup.mockInput.pressArrow("down");
+      });
+      await act(async () => {
+        setup.mockInput.pressArrow("down");
+      });
+      await act(async () => {
+        setup.mockInput.pressArrow("down");
+      });
+      await act(async () => {
+        setup.mockInput.pressArrow("right");
+      });
+      expect(latestSettings.sidebarPosition).toBe("right");
+    } finally {
+      await setup.dispose();
+    }
+  });
+
+  test("EventFeed aligns chat message column left, center, and right", async () => {
+    const findMarkerColumn = async (align: "left" | "center" | "right") => {
+      const setup = await testRender(
+        <ThemeProvider themeId="lupus" onChangeTheme={() => {}}>
+          <box width="100%" height="100%">
+            <EventFeed
+              events={SAMPLE_EVENTS}
+              seats={SAMPLE_SEATS}
+              messageWidth={40}
+              messageAlign={align}
+              focused={false}
+            />
+          </box>
+        </ThemeProvider>,
+        { width: 120, height: 18 },
+      );
+      try {
+        await setup.renderOnce();
+        const lines = setup.captureCharFrame().split("\n");
+        const line = lines.find((l) => l.includes("HELLO_ALIGN_MARKER"));
+        expect(line).toBeDefined();
+        return line!.indexOf("HELLO_ALIGN_MARKER");
+      } finally {
+        await setup.dispose();
+      }
+    };
+
+    const leftCol = await findMarkerColumn("left");
+    const centerCol = await findMarkerColumn("center");
+    const rightCol = await findMarkerColumn("right");
+
+    expect(leftCol).toBeLessThan(centerCol - 15);
+    expect(centerCol).toBeLessThan(rightCol - 15);
+  });
+
+  test("GameScreen renders sidebar on left or right and persists dragged width, sidebar split, and feed height", async () => {
+    const config: GameLaunchConfig = {
+      presetId: "6p-standard",
+      mode: "spectator",
+      humanSeat: 1,
+      humanName: "玩家",
+      profileId: "demo",
+      saveReplay: false,
+      seed: 42,
+    };
+
+    const patches: Array<Partial<TuiSettings>> = [];
+
+    const renderHeaderColumns = async (sidebarPosition: "left" | "right") => {
+      const setup = await testRender(
+        <ThemeProvider themeId="lupus" onChangeTheme={() => {}}>
+          <GameScreen
+            config={config}
+            profile={SAMPLE_PROFILES[0]!}
+            messageWidth={76}
+            messageAlign="left"
+            scrollLines={3}
+            sidebarPosition={sidebarPosition}
+            sidebarWidth={34}
+            sidebarSplitPercent={50}
+            chatInputHeight={2}
+            feedHeight={0}
+            onUpdateSettings={(patch) => patches.push(patch)}
+            onExitToLobby={() => {}}
+          />
+        </ThemeProvider>,
+        { width: 120, height: 28 },
+      );
+      try {
+        await setup.renderOnce();
+        const lines = setup.captureCharFrame().split("\n");
+        const headerLine = lines.find(
+          (l) => l.includes("座位") && l.includes("上帝视角"),
+        );
+        expect(headerLine).toBeDefined();
+
+        if (sidebarPosition === "left") {
+          // Vertical handle is at x = 1 (paddingLeft) + 34 (sidebarWidth) = 35
+          await act(async () => {
+            await setup.mockMouse.drag(35, 10, 41, 10);
+          });
+          // Horizontal sidebar handle: top chrome (1) + paddingTop (1) + seatHeight (12) = y 14
+          await act(async () => {
+            await setup.mockMouse.drag(10, 14, 10, 17);
+          });
+          // Horizontal feed bottom handle: height 28 -> footer at y=27, feed handle at y=26
+          await act(async () => {
+            await setup.mockMouse.drag(70, 26, 70, 20);
+          });
+        }
+
+        return {
+          seatsCol: headerLine!.indexOf("座位"),
+          feedCol: headerLine!.indexOf("上帝视角"),
+        };
+      } finally {
+        await setup.dispose();
+      }
+    };
+
+    const leftLayout = await renderHeaderColumns("left");
+    expect(leftLayout.seatsCol).toBeLessThan(leftLayout.feedCol);
+    expect(patches.some((p) => p.sidebarWidth === 40)).toBe(true);
+    expect(
+      patches.some(
+        (p) => typeof p.sidebarSplitPercent === "number" && p.sidebarSplitPercent > 50,
+      ),
+    ).toBe(true);
+    expect(
+      patches.some((p) => typeof p.feedHeight === "number" && p.feedHeight > 0),
+    ).toBe(true);
+
+    const rightLayout = await renderHeaderColumns("right");
+    expect(rightLayout.feedCol).toBeLessThan(rightLayout.seatsCol);
+  });
+
+  test("ResizeHandle supports live vertical and horizontal mouse dragging", async () => {
+    let lastWidth = 30;
+    let committedWidth = 30;
+    let lastSeatHeight = 10;
+    let committedSeatHeight = 10;
+
+    function DragHarness() {
+      const [width, setWidth] = useState(30);
+      const [seatHeight, setSeatHeight] = useState(10);
+      const [startW, setStartW] = useState(30);
+      const [startH, setStartH] = useState(10);
+
+      return (
+        <ThemeProvider themeId="lupus" onChangeTheme={() => {}}>
+          <box flexDirection="row" width="100%" height="100%">
+            <box width={width} flexShrink={0} flexDirection="column">
+              <box height={seatHeight} flexShrink={0}>
+                <text>{`SEAT_H:${seatHeight}`}</text>
+              </box>
+              <ResizeHandle
+                orientation="horizontal"
+                onDragStart={() => setStartH(seatHeight)}
+                onDragMove={(_, { dy }) => {
+                  const next = Math.max(4, Math.min(20, startH + dy));
+                  lastSeatHeight = next;
+                  setSeatHeight(next);
+                }}
+                onDragEnd={(_, { dy }) => {
+                  const next = Math.max(4, Math.min(20, startH + dy));
+                  committedSeatHeight = next;
+                  setSeatHeight(next);
+                }}
+              />
+              <box flexGrow={1}>
+                <text>INSPECTOR</text>
+              </box>
+            </box>
+            <ResizeHandle
+              orientation="vertical"
+              onDragStart={() => setStartW(width)}
+              onDragMove={(_, { dx }) => {
+                const next = Math.max(20, Math.min(60, startW + dx));
+                lastWidth = next;
+                setWidth(next);
+              }}
+              onDragEnd={(_, { dx }) => {
+                const next = Math.max(20, Math.min(60, startW + dx));
+                committedWidth = next;
+                setWidth(next);
+              }}
+            />
+            <box flexGrow={1}>
+              <text>{`SIDEBAR_W:${width}`}</text>
+            </box>
+          </box>
+        </ThemeProvider>
+      );
+    }
+
+    const setup = await testRender(<DragHarness />, { width: 100, height: 26 });
+    try {
+      await setup.renderOnce();
+      // Drag vertical handle at x=30 right by +8 cols -> width becomes 38
+      await act(async () => {
+        await setup.mockMouse.drag(30, 12, 38, 12);
+      });
+      await setup.renderOnce();
+      expect(lastWidth).toBe(38);
+      expect(committedWidth).toBe(38);
+
+      // Drag horizontal handle at y=10 (inside sidebar x=10) down by +4 rows -> seatHeight becomes 14
+      await act(async () => {
+        await setup.mockMouse.drag(10, 10, 10, 14);
+      });
+      await setup.renderOnce();
+      expect(lastSeatHeight).toBe(14);
+      expect(committedSeatHeight).toBe(14);
+    } finally {
+      await setup.dispose();
+    }
+  });
+});

@@ -10,10 +10,18 @@ import {
   getProfilesConfigPath,
   getTuiConfigPath,
   loadTuiSettings,
+  MAX_CHAT_INPUT_HEIGHT,
+  MAX_FEED_HEIGHT,
   MAX_MESSAGE_WIDTH,
   MAX_SCROLL_LINES,
+  MAX_SIDEBAR_SPLIT_PERCENT,
+  MAX_SIDEBAR_WIDTH,
+  MIN_CHAT_INPUT_HEIGHT,
+  MIN_FEED_HEIGHT,
   MIN_MESSAGE_WIDTH,
   MIN_SCROLL_LINES,
+  MIN_SIDEBAR_SPLIT_PERCENT,
+  MIN_SIDEBAR_WIDTH,
   saveTuiSettings,
 } from "../config.ts";
 import { createDemoBotController } from "../demo-bot.ts";
@@ -187,7 +195,13 @@ describe("@lupus/tui helpers & demo bot", () => {
           theme: "tokyo-night",
           saveReplay: false,
           messageWidth: 96,
+          messageAlign: "center",
           scrollLines: 5,
+          sidebarPosition: "right",
+          sidebarWidth: 42,
+          sidebarSplitPercent: 35,
+          chatInputHeight: 5,
+          feedHeight: 24,
         },
         tuiPath,
       );
@@ -229,7 +243,13 @@ describe("@lupus/tui helpers & demo bot", () => {
       expect(loaded.theme).toBe("tokyo-night");
       expect(loaded.saveReplay).toBe(false);
       expect(loaded.messageWidth).toBe(108);
+      expect(loaded.messageAlign).toBe("center");
       expect(loaded.scrollLines).toBe(6);
+      expect(loaded.sidebarPosition).toBe("right");
+      expect(loaded.sidebarWidth).toBe(42);
+      expect(loaded.sidebarSplitPercent).toBe(35);
+      expect(loaded.chatInputHeight).toBe(5);
+      expect(loaded.feedHeight).toBe(24);
 
       // tui.json contains only TUI settings (no defaults/profiles)
       const rawTui = JSON.parse(readFileSync(tuiPath, "utf8")) as Record<string, unknown>;
@@ -247,26 +267,50 @@ describe("@lupus/tui helpers & demo bot", () => {
           presetId: "6p-standard",
           humanSeat: 99,
           messageWidth: 10,
+          messageAlign: "invalid",
           scrollLines: 999,
+          sidebarPosition: "top",
+          sidebarWidth: 5,
+          sidebarSplitPercent: 5,
+          chatInputHeight: 0,
+          feedHeight: 2,
         }),
         "utf8",
       );
       const clampedLow = loadTuiSettings(tuiPath);
       expect(clampedLow.humanSeat).toBe(6);
       expect(clampedLow.messageWidth).toBe(MIN_MESSAGE_WIDTH);
+      expect(clampedLow.messageAlign).toBe("left");
       expect(clampedLow.scrollLines).toBe(MAX_SCROLL_LINES);
+      expect(clampedLow.sidebarPosition).toBe("left");
+      expect(clampedLow.sidebarWidth).toBe(MIN_SIDEBAR_WIDTH);
+      expect(clampedLow.sidebarSplitPercent).toBe(MIN_SIDEBAR_SPLIT_PERCENT);
+      expect(clampedLow.chatInputHeight).toBe(MIN_CHAT_INPUT_HEIGHT);
+      expect(clampedLow.feedHeight).toBe(MIN_FEED_HEIGHT);
 
       writeFileSync(
         tuiPath,
         JSON.stringify({
           messageWidth: 999,
+          messageAlign: "right",
           scrollLines: 0,
+          sidebarPosition: "right",
+          sidebarWidth: 999,
+          sidebarSplitPercent: 999,
+          chatInputHeight: 999,
+          feedHeight: 999,
         }),
         "utf8",
       );
       const clampedHigh = loadTuiSettings(tuiPath);
       expect(clampedHigh.messageWidth).toBe(MAX_MESSAGE_WIDTH);
+      expect(clampedHigh.messageAlign).toBe("right");
       expect(clampedHigh.scrollLines).toBe(MIN_SCROLL_LINES);
+      expect(clampedHigh.sidebarPosition).toBe("right");
+      expect(clampedHigh.sidebarWidth).toBe(MAX_SIDEBAR_WIDTH);
+      expect(clampedHigh.sidebarSplitPercent).toBe(MAX_SIDEBAR_SPLIT_PERCENT);
+      expect(clampedHigh.chatInputHeight).toBe(MAX_CHAT_INPUT_HEIGHT);
+      expect(clampedHigh.feedHeight).toBe(MAX_FEED_HEIGHT);
     } finally {
       if (prevEnvTheme !== undefined) {
         process.env.LUPUS_THEME = prevEnvTheme;

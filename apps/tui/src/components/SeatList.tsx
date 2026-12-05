@@ -11,6 +11,8 @@ interface SeatListProps {
   humanSeat?: SeatId;
   humanRole?: GodSeatInfo["role"];
   wolfTeammates?: SeatId[];
+  height?: number | `${number}%`;
+  sidebarWidth?: number;
   focused: boolean;
   onSelectSeat?: (seat: SeatId) => void;
   onFocus?: () => void;
@@ -20,8 +22,6 @@ function isGodSeat(seat: PublicSeatInfo | GodSeatInfo): seat is GodSeatInfo {
   return "role" in seat;
 }
 
-const MAX_LABEL_LEN = 26;
-
 export function SeatList({
   seats,
   selectedSeat,
@@ -30,6 +30,8 @@ export function SeatList({
   humanSeat,
   humanRole,
   wolfTeammates,
+  height = "50%",
+  sidebarWidth = 34,
   focused,
   onSelectSeat,
   onFocus,
@@ -37,11 +39,12 @@ export function SeatList({
   const { theme } = useTheme();
   const teammateSet = new Set(wolfTeammates ?? []);
   const aliveCount = seats.filter((s) => s.alive).length;
+  const maxLabelLen = Math.max(8, Math.round(sidebarWidth) - 8);
 
   return (
     <box
       width="100%"
-      height="50%"
+      height={height}
       flexShrink={0}
       flexDirection="column"
       backgroundColor={theme.bg.panel}
@@ -102,8 +105,8 @@ export function SeatList({
           const statusIcon = seat.alive ? GLYPH.alive : GLYPH.dead;
           const statusColor = seat.alive ? theme.accent.sage : theme.ink.faint;
           const displayLabel =
-            seat.name.length > MAX_LABEL_LEN
-              ? `${seat.name.slice(0, MAX_LABEL_LEN - 1)}…`
+            seat.name.length > maxLabelLen
+              ? `${seat.name.slice(0, maxLabelLen - 1)}…`
               : seat.name;
 
           const barColor = isSelected

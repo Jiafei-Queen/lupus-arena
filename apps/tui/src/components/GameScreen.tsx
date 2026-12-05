@@ -16,12 +16,22 @@ import {
   type HumanPromptRequest,
   type PlayerController,
 } from "@lupus/runtime";
-import { useKeyboard } from "@opentui/react";
+import { useKeyboard, useTerminalDimensions } from "@opentui/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  DEFAULT_CHAT_INPUT_HEIGHT,
+  DEFAULT_FEED_HEIGHT,
+  DEFAULT_MESSAGE_ALIGN,
+  DEFAULT_SIDEBAR_POSITION,
+  DEFAULT_SIDEBAR_SPLIT_PERCENT,
+  DEFAULT_SIDEBAR_WIDTH,
   getReplayDir,
+  MIN_FEED_HEIGHT,
   type GameLaunchConfig,
   type LineupProfile,
+  type MessageAlign,
+  type SidebarPosition,
+  type TuiSettings,
 } from "../config.ts";
 import { createDemoBotController } from "../demo-bot.ts";
 import {
@@ -36,13 +46,29 @@ import { EventFeed } from "./EventFeed.tsx";
 import { HumanActionBar } from "./HumanActionBar.tsx";
 import { InspectorPanel } from "./InspectorPanel.tsx";
 import { SeatList } from "./SeatList.tsx";
-import { KeycapFooter } from "./ui.tsx";
+import {
+  clampChatInputHeight,
+  clampFeedHeight,
+  clampSidebarWidth,
+  computeSidebarPaneHeights,
+  computeSidebarSplitPercentFromHeight,
+  computeVerticalDragWidth,
+  KeycapFooter,
+  ResizeHandle,
+} from "./ui.tsx";
 
 interface GameScreenProps {
   config: GameLaunchConfig;
   profile: LineupProfile;
   messageWidth: number;
+  messageAlign?: MessageAlign;
   scrollLines: number;
+  sidebarPosition?: SidebarPosition;
+  sidebarWidth?: number;
+  sidebarSplitPercent?: number;
+  chatInputHeight?: number;
+  feedHeight?: number;
+  onUpdateSettings?: (patch: Partial<TuiSettings>) => void;
   onExitToLobby: () => void;
 }
 
@@ -52,12 +78,43 @@ export function GameScreen({
   config,
   profile,
   messageWidth,
+  messageAlign = DEFAULT_MESSAGE_ALIGN,
   scrollLines,
+  sidebarPosition = DEFAULT_SIDEBAR_POSITION,
+  sidebarWidth = DEFAULT_SIDEBAR_WIDTH,
+  sidebarSplitPercent = DEFAULT_SIDEBAR_SPLIT_PERCENT,
+  chatInputHeight = DEFAULT_CHAT_INPUT_HEIGHT,
+  feedHeight = DEFAULT_FEED_HEIGHT,
+  onUpdateSettings,
   onExitToLobby,
 }: GameScreenProps) {
   const { theme, cycleTheme } = useTheme();
+  const { width: termWidth, height: termHeight } = useTerminalDimensions();
   const runnerRef = useRef<GameRunner | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+
+  const [liveSidebarWidth, setLiveSidebarWidth] = useState(sidebarWidth);
+  const [liveSplitPercent, setLiveSplitPercent] = useState(sidebarSplitPercent);
+  const [liveChatInputHeight, setLiveChatInputHeight] = useState(chatInputHeight);
+  const [liveFeedHeight, setLiveFeedHeight] = useState(feedHeight);
+
+  useEffect(() => {
+    setLiveSidebarWidth(sidebarWidth);
+  }, [sidebarWidth]);
+  useEffect(() => {
+    setLiveSplitPercent(sidebarSplitPercent);
+  }, [sidebarSplitPercent]);
+  useEffect(() => {
+    setLiveChatInputHeight(chatInputHeight);
+  }, [chatInputHeight]);
+  useEffect(() => {
+    setLiveFeedHeight(feedHeight);
+  }, [feedHeight]);
+
+  const widthDragStartRef = useRef(sidebarWidth);
+  const splitDragStartRef = useRef(12);
+  const chatDragStartRef = useRef(chatInputHeight);
+  const feedDragStartRef = useRef(20);
 
   const [godView, setGodView] = useState<GodView | null>(null);
   const [playerView, setPlayerView] = useState<PlayerView | null>(null);
@@ -433,6 +490,269 @@ export function GameScreen({
       ? GLYPH.night
       : GLYPH.day;
 
+  const stageInnerWidth = Math.max(40, termWidth - 2);
+  const stageInnerHeight = Math.max(12, termHeight - 3);
+  const sidebarContentHeight = Math.max(10, stageInnerHeight - 1);
+  const effectiveSidebarWidth = clampSidebarWidth(liveSidebarWidth, stageInnerWidth);
+  const { seatHeight } = computeSidebarPaneHeights(
+    sidebarContentHeight,
+    liveSplitPercent,
+  );
+  const effectiveChatInputHeight = clampChatInputHeight(
+    liveChatInputHeight,
+    stageInnerHeight,
+  );
+  const maxFeedRows = Math.max(MIN_FEED_HEIGHT, stageInnerHeight - 1);
+  const effectiveFeedHeight =
+    liveFeedHeight > 0 ? clampFeedHeight(liveFeedHeight, maxFeedRows) : 0;
+
+  const hasBottomCallout = hasConnectionWarning || stoppedState !== null;
+
+  const sidebarColumn = (
+    <box
+      width={effectiveSidebarWidth}
+      flexShrink={0}
+      flexDirection="column"
+      paddingBottom={1}
+    >
+      <SeatList
+        seats={displaySeats}
+        selectedSeat={selectedSeat}
+        awaitingSeats={awaitingSeats}
+        warningSeats={warningSeats}
+        humanSeat={config.mode === "human" ? config.humanSeat : undefined}
+        humanRole={playerView?.self.role}
+        wolfTeammates={playerView?.self.wolfTeammates}
+        height={seatHeight}
+        sidebarWidth={effectiveSidebarWidth}
+        focused={focusPane === "seats"}
+        onSelectSeat={(seat) => setSelectedSeat(seat)}
+        onFocus={() => setFocusPane("seats")}
+      />
+
+      <ResizeHandle
+        orientation="horizontal"
+        dragLabel={`座位 ${liveSplitPercent}% / 档案 ${100 - liveSplitPercent}%`}
+        onDragStart={() => {
+          splitDragStartRef.current = seatHeight;
+        }}
+        onDragMove={(_, { dy }) => {
+          const nextPct = computeSidebarSplitPercentFromHeight(
+            splitDragStartRef.current + dy,
+            sidebarContentHeight,
+          );
+          setLiveSplitPercent(nextPct);
+        }}
+        onDragEnd={(_, { dy }) => {
+          const nextPct = computeSidebarSplitPercentFromHeight(
+            splitDragStartRef.current + dy,
+            sidebarContentHeight,
+          );
+          setLiveSplitPercent(nextPct);
+          onUpdateSettings?.({ sidebarSplitPercent: nextPct });
+        }}
+      />
+
+      <InspectorPanel
+        mode={useGodPerspective ? "god" : "player"}
+        selectedSeat={selectedSeat}
+        godSeat={selectedGodSeat}
+        playerSelf={playerView?.self}
+        events={displayEvents}
+        liveThought={useGodPerspective ? liveThoughts[selectedSeat] : undefined}
+        scrollLines={scrollLines}
+        focused={focusPane === "inspector"}
+        onFocus={() => setFocusPane("inspector")}
+      />
+    </box>
+  );
+
+  const verticalHandle = (
+    <box height="100%" flexShrink={0} paddingBottom={1}>
+      <ResizeHandle
+        orientation="vertical"
+        onDragStart={() => {
+          widthDragStartRef.current = effectiveSidebarWidth;
+        }}
+        onDragMove={(_, { dx }) => {
+          const nextWidth = computeVerticalDragWidth(
+            widthDragStartRef.current,
+            dx,
+            sidebarPosition,
+            stageInnerWidth,
+          );
+          setLiveSidebarWidth(nextWidth);
+        }}
+        onDragEnd={(_, { dx }) => {
+          const nextWidth = computeVerticalDragWidth(
+            widthDragStartRef.current,
+            dx,
+            sidebarPosition,
+            stageInnerWidth,
+          );
+          setLiveSidebarWidth(nextWidth);
+          onUpdateSettings?.({ sidebarWidth: nextWidth });
+        }}
+      />
+    </box>
+  );
+
+  const mainColumn = (
+    <box flexGrow={1} flexDirection="column">
+      <EventFeed
+        events={displayEvents}
+        seats={displaySeats}
+        liveThoughts={useGodPerspective ? liveThoughts : undefined}
+        showThoughts={showThoughts}
+        showDetails={showDetails}
+        messageWidth={messageWidth}
+        messageAlign={messageAlign}
+        scrollLines={scrollLines}
+        height={
+          !humanPrompt && effectiveFeedHeight > 0 ? effectiveFeedHeight : undefined
+        }
+        focused={focusPane === "feed"}
+        title={useGodPerspective ? "上帝视角" : "对局记录"}
+        onFocus={() => setFocusPane("feed")}
+      />
+
+      {!humanPrompt ? (
+        <ResizeHandle
+          orientation="horizontal"
+          dragLabel={
+            effectiveFeedHeight > 0
+              ? `聊天框 ${effectiveFeedHeight}行`
+              : "聊天框 自动"
+          }
+          onDragStart={() => {
+            feedDragStartRef.current =
+              effectiveFeedHeight > 0 ? effectiveFeedHeight : maxFeedRows;
+          }}
+          onDragMove={(_, { dy }) => {
+            const nextH = clampFeedHeight(
+              feedDragStartRef.current + dy,
+              maxFeedRows,
+            );
+            setLiveFeedHeight(nextH);
+          }}
+          onDragEnd={(_, { dy }) => {
+            const nextH = clampFeedHeight(
+              feedDragStartRef.current + dy,
+              maxFeedRows,
+            );
+            setLiveFeedHeight(nextH);
+            onUpdateSettings?.({ feedHeight: nextH });
+          }}
+        />
+      ) : null}
+
+      {/* Floating Connection Warning Log (visible by default on connection issues, auto-hidden once recovered) */}
+      {hasConnectionWarning ? (
+        <box
+          flexShrink={0}
+          flexDirection="column"
+          marginTop={humanPrompt ? 1 : 0}
+          backgroundColor={theme.accentTint.amber}
+          border={["left"]}
+          borderColor={theme.accent.amber}
+          customBorderChars={THICK_RAIL_CHARS}
+          paddingLeft={1}
+          paddingRight={2}
+        >
+          <text>
+            <span bg={theme.accent.amber} fg={theme.ink.inverse}>
+              <strong>{` ${GLYPH.warn} 连接警告 `}</strong>
+            </span>
+            <span fg={theme.ink.secondary}>
+              {"  检测到模型连接异常，正在自动重试（连接正常后自动隐藏，超出重试次数将自动停止对局）"}
+            </span>
+          </text>
+          {hiddenWarningCount > 0 ? (
+            <text fg={theme.ink.muted}>
+              {`… 已省略更早的 ${hiddenWarningCount} 条连接警告`}
+            </text>
+          ) : null}
+          {visibleConnectionWarnings.map((w) => (
+            <text key={w.id}>
+              <span fg={theme.ink.muted}>{`[${w.time}] `}</span>
+              <span fg={theme.accent.amber}>
+                <strong>{`${w.seat}号(${w.model}) `}</strong>
+              </span>
+              <span fg={theme.ink.secondary}>
+                {w.willRetry
+                  ? `第 ${w.attempt}/${w.maxAttempts} 次失败（准备第 ${w.attempt}/${w.maxRetries} 次重试）：`
+                  : `第 ${w.attempt}/${w.maxAttempts} 次失败（已超出重试次数）：`}
+              </span>
+              <span fg={theme.ink.primary}>{w.error}</span>
+            </text>
+          ))}
+        </box>
+      ) : null}
+
+      {/* Floating Error / Auto-Stop Callout scoped to main column */}
+      {stoppedState ? (
+        <box
+          flexShrink={0}
+          flexDirection="column"
+          marginTop={hasConnectionWarning || humanPrompt ? 1 : 0}
+          backgroundColor={theme.bg.errorTint}
+          border={["left"]}
+          borderColor={theme.accent.crimson}
+          customBorderChars={THICK_RAIL_CHARS}
+          paddingLeft={1}
+          paddingRight={2}
+        >
+          <text>
+            <span bg={theme.accent.crimson} fg={theme.ink.inverse}>
+              <strong>
+                {` ${GLYPH.warn} ${
+                  stoppedState.isConnectionStop ? "对局已自动停止" : "运行错误"
+                } `}
+              </strong>
+            </span>
+            <span fg={theme.ink.primary}>{`  ${stoppedState.reason}`}</span>
+          </text>
+          <text fg={theme.ink.secondary}>{"按 q 或 Esc 返回大厅。"}</text>
+        </box>
+      ) : null}
+
+      {/* Floating Human Action Dock strictly confined to main column with drag-to-resize handle */}
+      {humanPrompt ? (
+        <>
+          <ResizeHandle
+            orientation="horizontal"
+            dragLabel={`聊天框 ${effectiveChatInputHeight}行`}
+            onDragStart={() => {
+              chatDragStartRef.current = effectiveChatInputHeight;
+            }}
+            onDragMove={(_, { dy }) => {
+              const nextH = clampChatInputHeight(
+                chatDragStartRef.current - dy,
+                stageInnerHeight,
+              );
+              setLiveChatInputHeight(nextH);
+            }}
+            onDragEnd={(_, { dy }) => {
+              const nextH = clampChatInputHeight(
+                chatDragStartRef.current - dy,
+                stageInnerHeight,
+              );
+              setLiveChatInputHeight(nextH);
+              onUpdateSettings?.({ chatInputHeight: nextH });
+            }}
+          />
+          <HumanActionBar
+            request={humanPrompt}
+            inputHeight={effectiveChatInputHeight}
+          />
+          <box height={1} flexShrink={0} />
+        </>
+      ) : hasBottomCallout && effectiveFeedHeight === 0 ? (
+        <box height={1} flexShrink={0} />
+      ) : null}
+    </box>
+  );
+
   return (
     <box
       flexDirection="column"
@@ -475,7 +795,7 @@ export function GameScreen({
         </text>
       </box>
 
-      {/* Main 2-Column Floating Stage (separated by canvas gutters, zero hairlines) */}
+      {/* Main 2-Column Floating Stage (sidebar left|right + drag-to-resize gutters) */}
       <box
         flexDirection="row"
         flexGrow={1}
@@ -484,123 +804,20 @@ export function GameScreen({
         paddingLeft={1}
         paddingRight={1}
         paddingTop={1}
-        paddingBottom={1}
-        gap={1}
       >
-        {/* Left Sidebar Column: Floating SeatList + Floating InspectorPanel */}
-        <box width={34} flexShrink={0} flexDirection="column" gap={1}>
-          <SeatList
-            seats={displaySeats}
-            selectedSeat={selectedSeat}
-            awaitingSeats={awaitingSeats}
-            warningSeats={warningSeats}
-            humanSeat={config.mode === "human" ? config.humanSeat : undefined}
-            humanRole={playerView?.self.role}
-            wolfTeammates={playerView?.self.wolfTeammates}
-            focused={focusPane === "seats"}
-            onSelectSeat={(seat) => setSelectedSeat(seat)}
-            onFocus={() => setFocusPane("seats")}
-          />
-
-          <InspectorPanel
-            mode={useGodPerspective ? "god" : "player"}
-            selectedSeat={selectedSeat}
-            godSeat={selectedGodSeat}
-            playerSelf={playerView?.self}
-            events={displayEvents}
-            liveThought={useGodPerspective ? liveThoughts[selectedSeat] : undefined}
-            scrollLines={scrollLines}
-            focused={focusPane === "inspector"}
-            onFocus={() => setFocusPane("inspector")}
-          />
-        </box>
-
-        {/* Main Feed Column: Floating EventFeed + Optional Error / Human Dock */}
-        <box flexGrow={1} flexDirection="column" gap={1}>
-          <EventFeed
-            events={displayEvents}
-            seats={displaySeats}
-            liveThoughts={useGodPerspective ? liveThoughts : undefined}
-            showThoughts={showThoughts}
-            showDetails={showDetails}
-            messageWidth={messageWidth}
-            scrollLines={scrollLines}
-            focused={focusPane === "feed"}
-            title={useGodPerspective ? "上帝视角" : "对局记录"}
-            onFocus={() => setFocusPane("feed")}
-          />
-
-          {/* Floating Connection Warning Log (visible by default on connection issues, auto-hidden once recovered) */}
-          {hasConnectionWarning ? (
-            <box
-              flexShrink={0}
-              flexDirection="column"
-              backgroundColor={theme.accentTint.amber}
-              border={["left"]}
-              borderColor={theme.accent.amber}
-              customBorderChars={THICK_RAIL_CHARS}
-              paddingLeft={1}
-              paddingRight={2}
-            >
-              <text>
-                <span bg={theme.accent.amber} fg={theme.ink.inverse}>
-                  <strong>{` ${GLYPH.warn} 连接警告 `}</strong>
-                </span>
-                <span fg={theme.ink.secondary}>
-                  {"  检测到模型连接异常，正在自动重试（连接正常后自动隐藏，超出重试次数将自动停止对局）"}
-                </span>
-              </text>
-              {hiddenWarningCount > 0 ? (
-                <text fg={theme.ink.muted}>
-                  {`… 已省略更早的 ${hiddenWarningCount} 条连接警告`}
-                </text>
-              ) : null}
-              {visibleConnectionWarnings.map((w) => (
-                <text key={w.id}>
-                  <span fg={theme.ink.muted}>{`[${w.time}] `}</span>
-                  <span fg={theme.accent.amber}>
-                    <strong>{`${w.seat}号(${w.model}) `}</strong>
-                  </span>
-                  <span fg={theme.ink.secondary}>
-                    {w.willRetry
-                      ? `第 ${w.attempt}/${w.maxAttempts} 次失败（准备第 ${w.attempt}/${w.maxRetries} 次重试）：`
-                      : `第 ${w.attempt}/${w.maxAttempts} 次失败（已超出重试次数）：`}
-                  </span>
-                  <span fg={theme.ink.primary}>{w.error}</span>
-                </text>
-              ))}
-            </box>
-          ) : null}
-
-          {/* Floating Error / Auto-Stop Callout scoped to main column */}
-          {stoppedState ? (
-            <box
-              flexShrink={0}
-              flexDirection="column"
-              backgroundColor={theme.bg.errorTint}
-              border={["left"]}
-              borderColor={theme.accent.crimson}
-              customBorderChars={THICK_RAIL_CHARS}
-              paddingLeft={1}
-              paddingRight={2}
-            >
-              <text>
-                <span bg={theme.accent.crimson} fg={theme.ink.inverse}>
-                  <strong>
-                    {` ${GLYPH.warn} ${
-                      stoppedState.isConnectionStop ? "对局已自动停止" : "运行错误"
-                    } `}
-                  </strong>
-                </span>
-                <span fg={theme.ink.primary}>{`  ${stoppedState.reason}`}</span>
-              </text>
-              <text fg={theme.ink.secondary}>{"按 q 或 Esc 返回大厅。"}</text>
-            </box>
-          ) : null}
-
-          {/* Floating Human Action Dock strictly confined to main column */}
-          {humanPrompt ? <HumanActionBar request={humanPrompt} /> : null}
-        </box>
+        {sidebarPosition === "left" ? (
+          <>
+            {sidebarColumn}
+            {verticalHandle}
+            {mainColumn}
+          </>
+        ) : (
+          <>
+            {mainColumn}
+            {verticalHandle}
+            {sidebarColumn}
+          </>
+        )}
       </box>
 
       {/* Borderless Keycap Footer */}

@@ -11,14 +11,39 @@ import type {
 } from "@lupus/runtime";
 import { DEFAULT_THEME_ID, resolveThemeId, type ThemeId } from "./theme.ts";
 
+export type MessageAlign = "left" | "center" | "right";
+export type SidebarPosition = "left" | "right";
+
 export const DEFAULT_MESSAGE_WIDTH = 76;
 export const MIN_MESSAGE_WIDTH = 40;
 export const MAX_MESSAGE_WIDTH = 200;
 export const MESSAGE_WIDTH_STEP = 4;
 
+export const DEFAULT_MESSAGE_ALIGN: MessageAlign = "left";
+
 export const DEFAULT_SCROLL_LINES = 3;
 export const MIN_SCROLL_LINES = 1;
 export const MAX_SCROLL_LINES = 20;
+
+export const DEFAULT_SIDEBAR_POSITION: SidebarPosition = "left";
+
+export const DEFAULT_SIDEBAR_WIDTH = 34;
+export const MIN_SIDEBAR_WIDTH = 22;
+export const MAX_SIDEBAR_WIDTH = 64;
+export const SIDEBAR_WIDTH_STEP = 2;
+
+export const DEFAULT_SIDEBAR_SPLIT_PERCENT = 50;
+export const MIN_SIDEBAR_SPLIT_PERCENT = 20;
+export const MAX_SIDEBAR_SPLIT_PERCENT = 80;
+export const SIDEBAR_SPLIT_STEP = 5;
+
+export const DEFAULT_CHAT_INPUT_HEIGHT = 2;
+export const MIN_CHAT_INPUT_HEIGHT = 1;
+export const MAX_CHAT_INPUT_HEIGHT = 12;
+
+export const DEFAULT_FEED_HEIGHT = 0; // 0 = auto (fill remaining height)
+export const MIN_FEED_HEIGHT = 6;
+export const MAX_FEED_HEIGHT = 120;
 
 export interface SeatModelSpec {
   label: string;
@@ -57,7 +82,13 @@ export interface TuiSettings {
   theme: ThemeId;
   saveReplay: boolean;
   messageWidth: number;
+  messageAlign: MessageAlign;
   scrollLines: number;
+  sidebarPosition: SidebarPosition;
+  sidebarWidth: number;
+  sidebarSplitPercent: number;
+  chatInputHeight: number;
+  feedHeight: number;
 }
 
 export const DEFAULT_TUI_SETTINGS: TuiSettings = {
@@ -69,7 +100,13 @@ export const DEFAULT_TUI_SETTINGS: TuiSettings = {
   theme: DEFAULT_THEME_ID,
   saveReplay: true,
   messageWidth: DEFAULT_MESSAGE_WIDTH,
+  messageAlign: DEFAULT_MESSAGE_ALIGN,
   scrollLines: DEFAULT_SCROLL_LINES,
+  sidebarPosition: DEFAULT_SIDEBAR_POSITION,
+  sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
+  sidebarSplitPercent: DEFAULT_SIDEBAR_SPLIT_PERCENT,
+  chatInputHeight: DEFAULT_CHAT_INPUT_HEIGHT,
+  feedHeight: DEFAULT_FEED_HEIGHT,
 };
 
 interface RequestParamsConfig {
@@ -117,7 +154,13 @@ interface TuiConfigFile {
   theme?: string;
   saveReplay?: boolean;
   messageWidth?: number;
+  messageAlign?: string;
   scrollLines?: number;
+  sidebarPosition?: string;
+  sidebarWidth?: number;
+  sidebarSplitPercent?: number;
+  chatInputHeight?: number;
+  feedHeight?: number;
   [key: string]: unknown;
 }
 
@@ -173,6 +216,23 @@ function isPresetId(value: unknown): value is PresetId {
   return typeof value === "string" && value in PRESETS;
 }
 
+function isMessageAlign(value: unknown): value is MessageAlign {
+  return value === "left" || value === "center" || value === "right";
+}
+
+function isSidebarPosition(value: unknown): value is SidebarPosition {
+  return value === "left" || value === "right";
+}
+
+function clampFeedHeightSetting(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return DEFAULT_FEED_HEIGHT;
+  }
+  const rounded = Math.round(value);
+  if (rounded <= 0) return 0;
+  return Math.max(MIN_FEED_HEIGHT, Math.min(MAX_FEED_HEIGHT, rounded));
+}
+
 function readJsonObject(filePath: string): Record<string, unknown> | null {
   if (!existsSync(filePath)) return null;
   try {
@@ -222,12 +282,37 @@ export function loadTuiSettings(configPath: string = getTuiConfigPath()): TuiSet
     MAX_MESSAGE_WIDTH,
     DEFAULT_TUI_SETTINGS.messageWidth,
   );
+  const messageAlign: MessageAlign = isMessageAlign(raw?.messageAlign)
+    ? raw.messageAlign
+    : DEFAULT_TUI_SETTINGS.messageAlign;
   const scrollLines = clampInt(
     raw?.scrollLines,
     MIN_SCROLL_LINES,
     MAX_SCROLL_LINES,
     DEFAULT_TUI_SETTINGS.scrollLines,
   );
+  const sidebarPosition: SidebarPosition = isSidebarPosition(raw?.sidebarPosition)
+    ? raw.sidebarPosition
+    : DEFAULT_TUI_SETTINGS.sidebarPosition;
+  const sidebarWidth = clampInt(
+    raw?.sidebarWidth,
+    MIN_SIDEBAR_WIDTH,
+    MAX_SIDEBAR_WIDTH,
+    DEFAULT_TUI_SETTINGS.sidebarWidth,
+  );
+  const sidebarSplitPercent = clampInt(
+    raw?.sidebarSplitPercent,
+    MIN_SIDEBAR_SPLIT_PERCENT,
+    MAX_SIDEBAR_SPLIT_PERCENT,
+    DEFAULT_TUI_SETTINGS.sidebarSplitPercent,
+  );
+  const chatInputHeight = clampInt(
+    raw?.chatInputHeight,
+    MIN_CHAT_INPUT_HEIGHT,
+    MAX_CHAT_INPUT_HEIGHT,
+    DEFAULT_TUI_SETTINGS.chatInputHeight,
+  );
+  const feedHeight = clampFeedHeightSetting(raw?.feedHeight);
 
   return {
     presetId,
@@ -238,7 +323,13 @@ export function loadTuiSettings(configPath: string = getTuiConfigPath()): TuiSet
     theme,
     saveReplay,
     messageWidth,
+    messageAlign,
     scrollLines,
+    sidebarPosition,
+    sidebarWidth,
+    sidebarSplitPercent,
+    chatInputHeight,
+    feedHeight,
   };
 }
 
@@ -283,6 +374,9 @@ export function saveTuiSettings(
         DEFAULT_MESSAGE_WIDTH,
       );
     }
+    if (settings.messageAlign !== undefined && isMessageAlign(settings.messageAlign)) {
+      merged.messageAlign = settings.messageAlign;
+    }
     if (settings.scrollLines !== undefined) {
       merged.scrollLines = clampInt(
         settings.scrollLines,
@@ -290,6 +384,39 @@ export function saveTuiSettings(
         MAX_SCROLL_LINES,
         DEFAULT_SCROLL_LINES,
       );
+    }
+    if (
+      settings.sidebarPosition !== undefined &&
+      isSidebarPosition(settings.sidebarPosition)
+    ) {
+      merged.sidebarPosition = settings.sidebarPosition;
+    }
+    if (settings.sidebarWidth !== undefined) {
+      merged.sidebarWidth = clampInt(
+        settings.sidebarWidth,
+        MIN_SIDEBAR_WIDTH,
+        MAX_SIDEBAR_WIDTH,
+        DEFAULT_SIDEBAR_WIDTH,
+      );
+    }
+    if (settings.sidebarSplitPercent !== undefined) {
+      merged.sidebarSplitPercent = clampInt(
+        settings.sidebarSplitPercent,
+        MIN_SIDEBAR_SPLIT_PERCENT,
+        MAX_SIDEBAR_SPLIT_PERCENT,
+        DEFAULT_SIDEBAR_SPLIT_PERCENT,
+      );
+    }
+    if (settings.chatInputHeight !== undefined) {
+      merged.chatInputHeight = clampInt(
+        settings.chatInputHeight,
+        MIN_CHAT_INPUT_HEIGHT,
+        MAX_CHAT_INPUT_HEIGHT,
+        DEFAULT_CHAT_INPUT_HEIGHT,
+      );
+    }
+    if (settings.feedHeight !== undefined) {
+      merged.feedHeight = clampFeedHeightSetting(settings.feedHeight);
     }
 
     mkdirSync(dirname(configPath), { recursive: true });

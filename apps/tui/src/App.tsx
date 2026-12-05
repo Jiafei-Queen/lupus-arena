@@ -113,7 +113,14 @@ export function App({ initialReplayPath, autoStartDemo }: AppProps) {
         config={screen.config}
         profile={profile}
         messageWidth={settings.messageWidth}
+        messageAlign={settings.messageAlign}
         scrollLines={settings.scrollLines}
+        sidebarPosition={settings.sidebarPosition}
+        sidebarWidth={settings.sidebarWidth}
+        sidebarSplitPercent={settings.sidebarSplitPercent}
+        chatInputHeight={settings.chatInputHeight}
+        feedHeight={settings.feedHeight}
+        onUpdateSettings={updateSettings}
         onExitToLobby={() => setScreen({ kind: "lobby" })}
       />
     );
@@ -122,7 +129,13 @@ export function App({ initialReplayPath, autoStartDemo }: AppProps) {
       <ReplayScreen
         filePath={screen.filePath}
         messageWidth={settings.messageWidth}
+        messageAlign={settings.messageAlign}
         scrollLines={settings.scrollLines}
+        sidebarPosition={settings.sidebarPosition}
+        sidebarWidth={settings.sidebarWidth}
+        sidebarSplitPercent={settings.sidebarSplitPercent}
+        feedHeight={settings.feedHeight}
+        onUpdateSettings={updateSettings}
         onExitToLobby={() => setScreen({ kind: "lobby" })}
       />
     );

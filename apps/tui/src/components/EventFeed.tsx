@@ -6,7 +6,12 @@ import type {
   SeatId,
 } from "@lupus/protocol";
 import { useMemo, useRef } from "react";
-import { DEFAULT_MESSAGE_WIDTH, DEFAULT_SCROLL_LINES } from "../config.ts";
+import {
+  DEFAULT_MESSAGE_ALIGN,
+  DEFAULT_MESSAGE_WIDTH,
+  DEFAULT_SCROLL_LINES,
+  type MessageAlign,
+} from "../config.ts";
 import {
   formatEvent,
   ROLE_LABELS,
@@ -31,7 +36,9 @@ interface EventFeedProps {
   showThoughts?: boolean;
   showDetails?: boolean;
   messageWidth?: number;
+  messageAlign?: MessageAlign;
   scrollLines?: number;
+  height?: number;
   focused: boolean;
   title?: string;
   onFocus?: () => void;
@@ -48,7 +55,9 @@ export function EventFeed({
   showThoughts = true,
   showDetails = false,
   messageWidth = DEFAULT_MESSAGE_WIDTH,
+  messageAlign = DEFAULT_MESSAGE_ALIGN,
   scrollLines = DEFAULT_SCROLL_LINES,
+  height,
   focused,
   title = "对局记录",
   onFocus,
@@ -61,6 +70,12 @@ export function EventFeed({
   );
   const readableMaxWidth = Math.max(20, Math.round(messageWidth));
   const thoughtMaxWidth = Math.max(20, readableMaxWidth - 2);
+  const streamAlignItems =
+    messageAlign === "center"
+      ? "center"
+      : messageAlign === "right"
+        ? "flex-end"
+        : "flex-start";
   const seatMap = new Map<SeatId, PublicSeatInfo | GodSeatInfo>();
   for (const s of seats) {
     seatMap.set(s.seat, s);
@@ -294,9 +309,13 @@ export function EventFeed({
     }
   };
 
+  const hasExplicitHeight = typeof height === "number" && height > 0;
+
   return (
     <box
-      flexGrow={1}
+      flexGrow={hasExplicitHeight ? 0 : 1}
+      flexShrink={hasExplicitHeight ? 0 : 1}
+      height={hasExplicitHeight ? height : undefined}
       flexDirection="column"
       backgroundColor={theme.bg.panel}
       onMouseDown={onFocus}
@@ -357,32 +376,38 @@ export function EventFeed({
         }}
       >
         {visibleItems.length === 0 && activeLiveEntries.length === 0 ? (
-          <text fg={theme.ink.muted}>等待对局开始...</text>
+          <box width="100%" flexDirection="column" alignItems={streamAlignItems}>
+            <box width="100%" maxWidth={readableMaxWidth} flexDirection="column">
+              <text fg={theme.ink.muted}>等待对局开始...</text>
+            </box>
+          </box>
         ) : (
-          <>
-            {visibleItems.map(renderItem)}
-            {activeLiveEntries.map((entry) => (
-              <box
-                key={`live-${entry.seat}`}
-                flexDirection="column"
-                maxWidth={thoughtMaxWidth}
-                marginLeft={2}
-                marginBottom={1}
-                paddingLeft={2}
-                paddingRight={2}
-                backgroundColor={theme.bg.nightTint}
-              >
-                <text>
-                  <span bg={theme.accentTint.slateBlue} fg={theme.accent.slateBlue}>
-                    <strong>{` ${GLYPH.thinking} ${entry.seat}号 思考中 `}</strong>
-                  </span>
-                </text>
-                <text fg={theme.ink.secondary}>
-                  <em>{entry.text}</em>
-                </text>
-              </box>
-            ))}
-          </>
+          <box width="100%" flexDirection="column" alignItems={streamAlignItems}>
+            <box width="100%" maxWidth={readableMaxWidth} flexDirection="column">
+              {visibleItems.map(renderItem)}
+              {activeLiveEntries.map((entry) => (
+                <box
+                  key={`live-${entry.seat}`}
+                  flexDirection="column"
+                  maxWidth={thoughtMaxWidth}
+                  marginLeft={2}
+                  marginBottom={1}
+                  paddingLeft={2}
+                  paddingRight={2}
+                  backgroundColor={theme.bg.nightTint}
+                >
+                  <text>
+                    <span bg={theme.accentTint.slateBlue} fg={theme.accent.slateBlue}>
+                      <strong>{` ${GLYPH.thinking} ${entry.seat}号 思考中 `}</strong>
+                    </span>
+                  </text>
+                  <text fg={theme.ink.secondary}>
+                    <em>{entry.text}</em>
+                  </text>
+                </box>
+              ))}
+            </box>
+          </box>
         )}
       </scrollbox>
     </box>
