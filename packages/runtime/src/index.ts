@@ -1,8 +1,3 @@
-import type { PlayerDecision, SeatId } from "@lupus/protocol";
-
-export interface PlayerController {
-  readonly seat: SeatId;
-  readonly kind: "ai" | "human";
-  readonly label: string;
-  decide(): Promise<PlayerDecision>;
-}
+export * from "./controller.ts";
+export * from "./store.ts";
+export * from "./runner.ts";

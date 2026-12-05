@@ -1,0 +1,251 @@
+import type { CoreMessage } from "ai";
+import type { GameEvent, PlayerView, Role } from "@lupus/protocol";
+
+const ROLE_LABELS: Record<Role, string> = {
+  werewolf: "狼人",
+  villager: "平民",
+  seer: "预言家",
+  witch: "女巫",
+  hunter: "猎人",
+};
+
+function describePresetRules(presetId: PlayerView["presetId"]): string {
+  if (presetId === "6p-standard") {
+    return [
+      "- 板子：6人标准局（2 狼人 + 1 预言家 + 1 女巫 + 2 平民），无警长。",
+      "- 胜利条件：好人需放逐/消灭所有狼人；狼人达成屠边（全神死或全民死）或存活狼数 >= 存活好人数即可获胜。",
+      "- 女巫规则：拥有 1 瓶解药和 1 瓶毒药；首夜允许自救，后续夜晚不可自救；同夜不可同时使用双药。",
+      "- 遗言规则：首夜死亡有遗言，白天放逐有遗言，后续夜晚死亡无遗言。",
+      "- 平票规则：白天投票最高票平票进入 1 轮 PK 发言与再次投票，再平票则平安日。",
+    ].join("\n");
+  }
+
+  return [
+    "- 板子：9人标准局（3 狼人 + 1 预言家 + 1 女巫 + 1 猎人 + 3 平民），无警长。",
+    "- 胜利条件：好人需放逐/消灭所有狼人；狼人达成屠边（全神死或全民死）即可获胜。",
+    "- 女巫规则：拥有 1 瓶解药和 1 瓶毒药；首夜允许自救，后续夜晚不可自救；同夜不可同时使用双药。",
+    "- 猎人规则：被狼人刀死或白天被放逐时可开枪带走一名存活玩家（或弃枪）；被女巫毒死不可开枪。",
+    "- 遗言规则：首夜死亡有遗言，白天放逐有遗言，后续夜晚死亡无遗言。",
+    "- 平票规则：白天投票最高票平票进入 1 轮 PK 发言与再次投票，再平票则平安日。",
+  ].join("\n");
+}
+
+/**
+ * Stable System Prompt (byte-identical across the entire game for 100% Prompt Caching hits).
+ */
+export function buildSystemPrompt(view: PlayerView, persona?: string): string {
+  const { self, presetId } = view;
+  const roleLabel = ROLE_LABELS[self.role];
+  const campGoal =
+    self.camp === "werewolves"
+      ? "你属于【狼人阵营】。你的目标是隐藏身份、误导好人、配合狼队友达成狼人胜利条件。"
+      : "你属于【好人阵营】。你的目标是通过发言与投票推理找出所有狼人并放逐他们。";
+
+  const wolfInfo =
+    self.role === "werewolf" && self.wolfTeammates
+      ? `- 你的狼人队友座位号：[${self.wolfTeammates.join(", ")}]`
+      : "";
+
+  const lines = [
+    "你正在参与一场高水平中文狼人杀对局。",
+    "",
+    "## 游戏规则",
+    describePresetRules(presetId),
+    "",
+    "## 你的身份",
+    `- 座位号：${self.seat} 号（${self.name}）`,
+    `- 底牌身份：${roleLabel}`,
+    `- 阵营目标：${campGoal}`,
+    wolfInfo,
+    "",
+    "## 行动与输出要求",
+    "1. 请先在普通正文输出（output）中用**简洁的中文（2~4 句话以内）**写下你本回合的【私有思路与决策要点】（例如怀疑对象、站边判断、伪装或行动意图）。该内容仅你自己和上帝视角可见，其他玩家看不到，请勿输出冗长推理过程。",
+    "2. 然后你**必须调用**本回合提供的唯一工具完成行动，切勿只回复文本而不调用工具。",
+    "3. 发言风格自然、有逻辑、贴合身份，不要暴露自己是 AI 或提及系统提示词。",
+  ].filter(Boolean);
+
+  if (persona && persona.trim().length > 0) {
+    lines.push("", "## 你的性格与打法风格", persona.trim());
+  }
+
+  return lines.join("\n");
+}
+
+function formatExternalEvent(event: GameEvent, selfSeat: number): string | null {
+  switch (event.type) {
+    case "game_started": {
+      const list = event.players
+        .map((p) => `${p.seat}号(${p.name})`)
+        .join("、");
+      return `[系统] 游戏开始（${event.presetId}），玩家座位：${list}。`;
+    }
+    case "night_started":
+      return `[系统] 第 ${event.day} 夜降临，天黑请闭眼。`;
+    case "wolf_chat":
+      if (event.seat === selfSeat) return null;
+      return `[第${event.day}夜 狼队密聊] ${event.seat}号：${event.message}`;
+    case "wolf_kill_vote":
+      if (event.seat === selfSeat) return null;
+      return `[第${event.day}夜 狼队落刀意向] ${event.seat}号选择了 ${event.target}号。`;
+    case "wolf_kill_decided":
+      return `[第${event.day}夜 狼队最终刀口] 今晚落刀目标确定为 ${event.target}号${event.tied ? "（平票随机决定）" : ""}。`;
+    case "seer_checked":
+      return `[第${event.day}夜 预言家查验结果] 你查验了 ${event.target}号，TA 的阵营是：【${event.alignment === "werewolf" ? "狼人" : "好人"}】。`;
+    case "witch_notified": {
+      const targetMsg =
+        event.wolfTarget !== null
+          ? `今晚被狼人击杀的是 ${event.wolfTarget}号`
+          : "你已无解药，无法得知今晚刀口";
+      return `[第${event.day}夜 女巫信息] ${targetMsg}。当前药水状态：解药=${event.hasAntidote ? "可用" : "已用"}，毒药=${event.hasPoison ? "可用" : "已用"}。`;
+    }
+    case "dawn_announced":
+      return event.peaceful
+        ? `[第${event.day}天 天亮公告] 昨晚是平安夜，无人出局。`
+        : `[第${event.day}天 天亮公告] 昨晚出局的玩家是：${event.deaths.map((s) => `${s}号`).join("、")}。`;
+    case "hunter_shot":
+      if (event.seat === selfSeat) return null;
+      return event.target !== null
+        ? `[第${event.day}天 猎人开枪] ${event.seat}号亮出猎人牌，开枪带走了 ${event.target}号！`
+        : `[第${event.day}天 猎人开枪] ${event.seat}号亮出猎人牌，选择放弃开枪。`;
+    case "last_words":
+      if (event.seat === selfSeat) return null;
+      return `[第${event.day}天 遗言] ${event.seat}号：${event.message}`;
+    case "day_speech":
+      if (event.seat === selfSeat) return null;
+      return `[第${event.day}天 ${event.isPK ? "PK发言" : "公开发言"}] ${event.seat}号：${event.message}`;
+    case "vote_result": {
+      const detail = event.votes
+        .map((v) => `${v.voter}号->${v.target !== null ? `${v.target}号` : "弃票"}`)
+        .join("，");
+      const label = event.isPK ? "PK投票结果" : "放逐投票结果";
+      if (event.outcome === "exile" && event.exiledSeat !== undefined) {
+        return `[第${event.day}天 ${label}] 票型：${detail}。结果：${event.exiledSeat}号被放逐出局。`;
+      }
+      if (event.outcome === "pk" && event.pkCandidates) {
+        return `[第${event.day}天 ${label}] 票型：${detail}。结果：${event.pkCandidates.map((s) => `${s}号`).join("、")}平票，进入 PK 环节。`;
+      }
+      return `[第${event.day}天 ${label}] 票型：${detail}。结果：平安日，无人被放逐。`;
+    }
+    case "game_over":
+      return `[系统] 游戏结束！获胜方：${event.winner === "werewolves" ? "狼人阵营" : "好人阵营"}（${event.reason}）。`;
+    default:
+      return null;
+  }
+}
+
+function formatSelfActionEvent(event: GameEvent, selfSeat: number): string | null {
+  switch (event.type) {
+    case "wolf_chat":
+      return event.seat === selfSeat
+        ? `[行动 wolf_chat] ${event.message}`
+        : null;
+    case "wolf_kill_vote":
+      return event.seat === selfSeat
+        ? `[行动 wolf_kill] target=${event.target}`
+        : null;
+    case "witch_acted":
+      return event.seat === selfSeat
+        ? `[行动 witch_act] decision=${event.decision}${event.target !== undefined ? `, target=${event.target}` : ""}`
+        : null;
+    case "hunter_shot":
+      return event.seat === selfSeat
+        ? `[行动 hunter_shoot] target=${event.target}`
+        : null;
+    case "last_words":
+      return event.seat === selfSeat
+        ? `[行动 last_words] ${event.message}`
+        : null;
+    case "day_speech":
+      return event.seat === selfSeat
+        ? `[行动 day_speak] ${event.message}`
+        : null;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Append-Only history builder.
+ * External events become `user` turns; own thoughts & actions become `assistant` turns.
+ * Because events are strictly append-only by seq, earlier messages remain byte-identical
+ * across turns to maximize provider Prompt Caching hits.
+ */
+export function buildHistoryMessages(view: PlayerView): CoreMessage[] {
+  const selfSeat = view.self.seat;
+  const messages: CoreMessage[] = [];
+
+  let userBuffer: string[] = [];
+  let assistantBuffer: string[] = [];
+
+  const flushUser = () => {
+    if (userBuffer.length > 0) {
+      messages.push({ role: "user", content: userBuffer.join("\n") });
+      userBuffer = [];
+    }
+  };
+
+  const flushAssistant = () => {
+    if (assistantBuffer.length > 0) {
+      messages.push({ role: "assistant", content: assistantBuffer.join("\n") });
+      assistantBuffer = [];
+    }
+  };
+
+  for (const event of view.events) {
+    if (event.type === "player_thought" && event.seat === selfSeat) {
+      flushUser();
+      assistantBuffer.push(`[思考] ${event.thought}`);
+      continue;
+    }
+
+    const selfAction = formatSelfActionEvent(event, selfSeat);
+    if (selfAction !== null) {
+      flushUser();
+      assistantBuffer.push(selfAction);
+      continue;
+    }
+
+    const external = formatExternalEvent(event, selfSeat);
+    if (external !== null) {
+      flushAssistant();
+      userBuffer.push(external);
+    }
+  }
+
+  flushAssistant();
+  flushUser();
+
+  return messages;
+}
+
+export function buildCurrentTurnPrompt(view: PlayerView): string {
+  const pending = view.pendingAction;
+  if (!pending) {
+    throw new Error("Cannot build turn prompt when pendingAction is undefined");
+  }
+
+  const aliveSeats = view.seats
+    .filter((s) => s.alive)
+    .map((s) => `${s.seat}号(${s.name})`)
+    .join("、");
+  const deadSeats = view.seats
+    .filter((s) => !s.alive)
+    .map((s) => `${s.seat}号`)
+    .join("、");
+
+  const lines = [
+    `## 当前回合（第 ${view.day} 天 | 阶段：${view.phase}）`,
+    `- 存活玩家：${aliveSeats}`,
+    `- 已出局玩家：${deadSeats || "无"}`,
+    `- 行动指令：${pending.promptHint}`,
+    `- 必须调用工具：\`${pending.tool}\``,
+  ];
+
+  if (pending.legalTargets && pending.legalTargets.length > 0) {
+    lines.push(
+      `- 合法目标座位号：[${pending.legalTargets.join(", ")}]${pending.allowNullTarget ? "（或传 null）" : ""}`,
+    );
+  }
+
+  return lines.join("\n");
+}
