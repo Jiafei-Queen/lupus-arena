@@ -20,7 +20,13 @@ import {
   type LineupProfile,
   type TuiSettings,
 } from "../config.ts";
-import { ThemeProvider } from "../theme.ts";
+import {
+  PhaseThemeProvider,
+  ThemeProvider,
+  useTheme,
+  type DayNightThemeMode,
+  type PhaseTone,
+} from "../theme.ts";
 
 const SAMPLE_PROFILES: LineupProfile[] = [
   {
@@ -139,6 +145,8 @@ describe("@lupus/tui layout math, tabs, alignment, and drag handles", () => {
       });
       await setup.renderOnce();
       const tuiFrame = setup.captureCharFrame();
+      expect(tuiFrame).toContain("昼夜主题");
+      expect(tuiFrame).toContain("浅昼深夜");
       expect(tuiFrame).toContain("消息对齐");
       expect(tuiFrame).toContain("侧边栏位置");
       expect(tuiFrame).toContain("侧边栏宽度");
@@ -146,7 +154,20 @@ describe("@lupus/tui layout math, tabs, alignment, and drag handles", () => {
       expect(tuiFrame).toContain("聊天框高度");
       expect(tuiFrame).not.toContain("预设规则");
 
-      // Move down to 消息对齐 (index 1) and cycle left -> center -> right
+      // Move down to 昼夜主题 (index 1) and cycle contrast -> subtle -> off
+      await act(async () => {
+        setup.mockInput.pressArrow("down");
+      });
+      await act(async () => {
+        setup.mockInput.pressArrow("right");
+      });
+      expect(latestSettings.dayNightTheme).toBe("subtle");
+      await act(async () => {
+        setup.mockInput.pressArrow("right");
+      });
+      expect(latestSettings.dayNightTheme).toBe("off");
+
+      // Move down to 消息对齐 (index 2) and cycle left -> center -> right
       await act(async () => {
         setup.mockInput.pressArrow("down");
       });
@@ -159,7 +180,7 @@ describe("@lupus/tui layout math, tabs, alignment, and drag handles", () => {
       });
       expect(latestSettings.messageAlign).toBe("right");
 
-      // Move down 3 rows to 侧边栏位置 (index 4) and toggle left -> right
+      // Move down 3 rows to 侧边栏位置 (index 5) and toggle left -> right
       await act(async () => {
         setup.mockInput.pressArrow("down");
       });
@@ -371,6 +392,86 @@ describe("@lupus/tui layout math, tabs, alignment, and drag handles", () => {
       await setup.renderOnce();
       expect(lastSeatHeight).toBe(14);
       expect(committedSeatHeight).toBe(14);
+    } finally {
+      await setup.dispose();
+    }
+  });
+
+  test("PhaseThemeProvider dynamically switches descendant theme colors across night, day, and off modes", async () => {
+    const observed: Array<{
+      phaseTone: PhaseTone;
+      dayNightMode: DayNightThemeMode;
+      canvas: string;
+      panel: string;
+      ink: string;
+    }> = [];
+
+    function ThemeProbe() {
+      const { theme, phaseTone, dayNightMode } = useTheme();
+      observed.push({
+        phaseTone,
+        dayNightMode,
+        canvas: theme.bg.canvas,
+        panel: theme.bg.panel,
+        ink: theme.ink.primary,
+      });
+      return (
+        <box width="100%" height="100%" backgroundColor={theme.bg.canvas}>
+          <text fg={theme.ink.primary}>{`${phaseTone}:${theme.bg.panel}`}</text>
+        </box>
+      );
+    }
+
+    let setPhaseTone!: (tone: PhaseTone) => void;
+    let setMode!: (mode: DayNightThemeMode) => void;
+
+    function PhaseHarness() {
+      const [tone, _setTone] = useState<PhaseTone>("night");
+      const [mode, _setMode] = useState<DayNightThemeMode>("contrast");
+      setPhaseTone = _setTone;
+      setMode = _setMode;
+      return (
+        <ThemeProvider
+          themeId="lupus"
+          onChangeTheme={() => {}}
+          dayNightMode={mode}
+          onChangeDayNightMode={_setMode}
+        >
+          <PhaseThemeProvider phaseTone={tone}>
+            <ThemeProbe />
+          </PhaseThemeProvider>
+        </ThemeProvider>
+      );
+    }
+
+    const setup = await testRender(<PhaseHarness />, { width: 60, height: 8 });
+    try {
+      await setup.renderOnce();
+      const nightSnap = observed[observed.length - 1]!;
+      expect(nightSnap.phaseTone).toBe("night");
+
+      await act(async () => {
+        setPhaseTone("day");
+      });
+      await setup.renderOnce();
+      const daySnap = observed[observed.length - 1]!;
+      expect(daySnap.phaseTone).toBe("day");
+      expect(daySnap.panel).not.toBe(nightSnap.panel);
+      expect(daySnap.canvas).not.toBe(nightSnap.canvas);
+      expect(daySnap.ink).not.toBe(nightSnap.ink);
+
+      await act(async () => {
+        setMode("off");
+      });
+      await setup.renderOnce();
+      const offDaySnap = observed[observed.length - 1]!;
+      await act(async () => {
+        setPhaseTone("night");
+      });
+      await setup.renderOnce();
+      const offNightSnap = observed[observed.length - 1]!;
+      expect(offDaySnap.panel).toBe(offNightSnap.panel);
+      expect(offDaySnap.canvas).toBe(offNightSnap.canvas);
     } finally {
       await setup.dispose();
     }

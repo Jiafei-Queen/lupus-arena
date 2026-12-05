@@ -25,7 +25,14 @@ import {
   type SidebarPosition,
   type TuiSettings,
 } from "../config.ts";
-import { GLYPH, THEME_IDS, useTheme } from "../theme.ts";
+import {
+  DAY_NIGHT_THEME_LABELS,
+  GLYPH,
+  nextDayNightThemeMode,
+  resolvePhaseTheme,
+  THEME_IDS,
+  useTheme,
+} from "../theme.ts";
 import { KeycapFooter } from "./ui.tsx";
 
 interface LobbyProps {
@@ -58,6 +65,7 @@ type MenuRow =
   | "profile"
   | "saveReplay"
   | "theme"
+  | "dayNightTheme"
   | "messageAlign"
   | "messageWidth"
   | "scrollLines"
@@ -77,7 +85,7 @@ export function Lobby({
   onOpenReplay,
   onQuit,
 }: LobbyProps) {
-  const { theme, themeId, cycleTheme } = useTheme();
+  const { theme, themeId, systemPalette, cycleTheme } = useTheme();
   const [activeTab, setActiveTab] = useState<LobbyTab>("game");
   const [cursor, setCursor] = useState<number>(0);
 
@@ -87,6 +95,7 @@ export function Lobby({
     humanSeat,
     humanName,
     profileId,
+    dayNightTheme,
     saveReplay,
     messageWidth,
     messageAlign,
@@ -119,6 +128,7 @@ export function Lobby({
 
   const tuiRows: MenuRow[] = [
     "theme",
+    "dayNightTheme",
     "messageAlign",
     "messageWidth",
     "scrollLines",
@@ -188,6 +198,11 @@ export function Lobby({
         break;
       case "theme":
         cycleTheme(dir);
+        break;
+      case "dayNightTheme":
+        onUpdateSettings({
+          dayNightTheme: nextDayNightThemeMode(dayNightTheme, dir),
+        });
         break;
       case "messageAlign": {
         const idx = MESSAGE_ALIGNS.indexOf(messageAlign);
@@ -314,6 +329,12 @@ export function Lobby({
       cycleTheme(1);
       return;
     }
+    if (key.name === "n") {
+      onUpdateSettings({
+        dayNightTheme: nextDayNightThemeMode(dayNightTheme, 1),
+      });
+      return;
+    }
     if (key.name === "up" || key.name === "k") {
       setCursor((c) => (c - 1 + rows.length) % rows.length);
       return;
@@ -401,6 +422,18 @@ export function Lobby({
   const preset = PRESETS[presetId];
   const ruleLabel =
     preset.winCondition === "side_or_parity" ? "屠边或平票" : "屠边局";
+  const dayPreview = resolvePhaseTheme(
+    themeId,
+    "day",
+    dayNightTheme,
+    systemPalette,
+  );
+  const nightPreview = resolvePhaseTheme(
+    themeId,
+    "night",
+    dayNightTheme,
+    systemPalette,
+  );
 
   return (
     <box
@@ -605,6 +638,30 @@ export function Lobby({
                       <span fg={theme.accent.plum}>{`${GLYPH.swatch}  `}</span>
                       <span fg={theme.ink.muted}>{`${themeIndex}/${THEME_IDS.length}`}</span>
                     </text>,
+                  )}
+                  {renderRow(
+                    "dayNightTheme",
+                    "昼夜主题",
+                    DAY_NIGHT_THEME_LABELS[dayNightTheme],
+                    dayNightTheme === "off" ? (
+                      <text fg={theme.ink.muted}>{"昼夜保持统一配色"}</text>
+                    ) : (
+                      <text>
+                        <span
+                          bg={dayPreview.bg.panel}
+                          fg={dayPreview.ink.primary}
+                        >
+                          {` ${GLYPH.day} 昼 `}
+                        </span>
+                        <span>{" "}</span>
+                        <span
+                          bg={nightPreview.bg.panel}
+                          fg={nightPreview.ink.primary}
+                        >
+                          {` ${GLYPH.night} 夜 `}
+                        </span>
+                      </text>
+                    ),
                   )}
                   {renderRow(
                     "messageAlign",

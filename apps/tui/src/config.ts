@@ -9,7 +9,14 @@ import type {
   ProviderOptionsMap,
   ReasoningEffort,
 } from "@lupus/runtime";
-import { DEFAULT_THEME_ID, resolveThemeId, type ThemeId } from "./theme.ts";
+import {
+  DEFAULT_DAY_NIGHT_THEME,
+  DEFAULT_THEME_ID,
+  resolveDayNightThemeMode,
+  resolveThemeId,
+  type DayNightThemeMode,
+  type ThemeId,
+} from "./theme.ts";
 
 export type MessageAlign = "left" | "center" | "right";
 export type SidebarPosition = "left" | "right";
@@ -80,6 +87,7 @@ export interface TuiSettings {
   humanName: string;
   profileId: string;
   theme: ThemeId;
+  dayNightTheme: DayNightThemeMode;
   saveReplay: boolean;
   messageWidth: number;
   messageAlign: MessageAlign;
@@ -98,6 +106,7 @@ export const DEFAULT_TUI_SETTINGS: TuiSettings = {
   humanName: "玩家",
   profileId: "demo",
   theme: DEFAULT_THEME_ID,
+  dayNightTheme: DEFAULT_DAY_NIGHT_THEME,
   saveReplay: true,
   messageWidth: DEFAULT_MESSAGE_WIDTH,
   messageAlign: DEFAULT_MESSAGE_ALIGN,
@@ -152,6 +161,7 @@ interface TuiConfigFile {
   humanName?: string;
   profileId?: string;
   theme?: string;
+  dayNightTheme?: string;
   saveReplay?: boolean;
   messageWidth?: number;
   messageAlign?: string;
@@ -272,6 +282,8 @@ export function loadTuiSettings(configPath: string = getTuiConfigPath()): TuiSet
       : DEFAULT_TUI_SETTINGS.profileId;
   const rawTheme = process.env.LUPUS_THEME || raw?.theme;
   const theme = resolveThemeId(rawTheme);
+  const rawDayNightTheme = process.env.LUPUS_DAY_NIGHT_THEME || raw?.dayNightTheme;
+  const dayNightTheme = resolveDayNightThemeMode(rawDayNightTheme);
   const saveReplay =
     typeof raw?.saveReplay === "boolean"
       ? raw.saveReplay
@@ -321,6 +333,7 @@ export function loadTuiSettings(configPath: string = getTuiConfigPath()): TuiSet
     humanName,
     profileId,
     theme,
+    dayNightTheme,
     saveReplay,
     messageWidth,
     messageAlign,
@@ -362,6 +375,9 @@ export function saveTuiSettings(
     }
     if (settings.theme !== undefined) {
       merged.theme = resolveThemeId(settings.theme);
+    }
+    if (settings.dayNightTheme !== undefined) {
+      merged.dayNightTheme = resolveDayNightThemeMode(settings.dayNightTheme);
     }
     if (typeof settings.saveReplay === "boolean") {
       merged.saveReplay = settings.saveReplay;

@@ -15,7 +15,14 @@ import {
   type TuiSettings,
 } from "../config.ts";
 import { PHASE_LABELS } from "../format.ts";
-import { GLYPH, useTheme } from "../theme.ts";
+import {
+  DAY_NIGHT_THEME_LABELS,
+  GLYPH,
+  PhaseThemeProvider,
+  resolvePhaseTone,
+  usePhaseTheme,
+  useTheme,
+} from "../theme.ts";
 import { EventFeed } from "./EventFeed.tsx";
 import { InspectorPanel } from "./InspectorPanel.tsx";
 import { SeatList } from "./SeatList.tsx";
@@ -54,7 +61,7 @@ export function ReplayScreen({
   onUpdateSettings,
   onExitToLobby,
 }: ReplayScreenProps) {
-  const { theme, cycleTheme } = useTheme();
+  const { cycleTheme, dayNightMode, cycleDayNightMode } = useTheme();
   const { width: termWidth, height: termHeight } = useTerminalDimensions();
   const [meta, setMeta] = useState<GameReplayMeta | null>(null);
   const [allEvents, setAllEvents] = useState<GameEvent[]>([]);
@@ -155,7 +162,9 @@ export function ReplayScreen({
   const currentDay = lastEvent?.day ?? 0;
   const currentPhase: Phase = lastEvent?.phase ?? "Setup";
   const seatCount = seats.length || 6;
-  const isNightPhase = currentPhase.startsWith("Night");
+  const phaseTone = resolvePhaseTone(currentPhase, lastEvent?.type);
+  const theme = usePhaseTheme(phaseTone);
+  const isNightPhase = phaseTone === "night";
 
   useKeyboard((key) => {
     if (key.name === "q" || key.name === "escape") {
@@ -199,6 +208,10 @@ export function ReplayScreen({
     }
     if (key.name === "c") {
       cycleTheme(1);
+      return;
+    }
+    if (key.name === "n") {
+      cycleDayNightMode(1);
       return;
     }
     if (key.name === "t") {
@@ -388,12 +401,13 @@ export function ReplayScreen({
   );
 
   return (
-    <box
-      flexDirection="column"
-      width="100%"
-      height="100%"
-      backgroundColor={theme.bg.canvas}
-    >
+    <PhaseThemeProvider phaseTone={phaseTone}>
+      <box
+        flexDirection="column"
+        width="100%"
+        height="100%"
+        backgroundColor={theme.bg.canvas}
+      >
       {/* Borderless Top Chrome Strip */}
       <box
         flexShrink={0}
@@ -471,15 +485,41 @@ export function ReplayScreen({
           { key: "t", label: "独白" },
           { key: "d", label: "明细" },
           { key: "c", label: "主题" },
+          { key: "n", label: "昼夜" },
           { key: "q", label: "返回" },
         ]}
         right={
           <text>
-            <span fg={theme.accent.plum}>{`${GLYPH.swatch} `}</span>
-            <span fg={theme.ink.secondary}>{theme.name}</span>
+            <span
+              fg={
+                dayNightMode !== "off" && phaseTone === "night"
+                  ? theme.accent.slateBlue
+                  : dayNightMode !== "off" && phaseTone === "day"
+                    ? theme.accent.gold
+                    : theme.accent.plum
+              }
+            >
+              {`${
+                dayNightMode !== "off" && phaseTone === "night"
+                  ? GLYPH.night
+                  : dayNightMode !== "off" && phaseTone === "day"
+                    ? GLYPH.day
+                    : GLYPH.swatch
+              } `}
+            </span>
+            <span fg={theme.ink.secondary}>
+              {dayNightMode === "off"
+                ? theme.name
+                : phaseTone === "night"
+                  ? `${theme.name} · 夜`
+                  : phaseTone === "day"
+                    ? `${theme.name} · 昼`
+                    : `${theme.name} · ${DAY_NIGHT_THEME_LABELS[dayNightMode]}`}
+            </span>
           </text>
         }
       />
-    </box>
+      </box>
+    </PhaseThemeProvider>
   );
 }

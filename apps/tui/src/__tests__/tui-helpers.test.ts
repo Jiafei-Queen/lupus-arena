@@ -33,7 +33,15 @@ import {
 } from "../format.ts";
 import {
   buildSystemTheme,
+  DAY_NIGHT_THEME_MODES,
+  DAY_THEMES,
+  getContrastRatio,
+  getRelativeLuminance,
+  nextDayNightThemeMode,
   nextThemeId,
+  resolveDayNightThemeMode,
+  resolvePhaseTheme,
+  resolvePhaseTone,
   resolveThemeId,
   THEME_IDS,
   THEMES,
@@ -128,6 +136,108 @@ describe("@lupus/tui helpers & demo bot", () => {
     expect(sysDetected.bg.panel).toMatch(/^#[0-9a-fA-F]{6}$/);
   });
 
+  test("resolves day/night phase tones and shifts theme lightness with accessible contrast across all themes", () => {
+    expect(resolvePhaseTone("Setup")).toBe("neutral");
+    expect(resolvePhaseTone("GameOver")).toBe("neutral");
+    expect(resolvePhaseTone("Night")).toBe("night");
+    expect(resolvePhaseTone("Night_WolfChat")).toBe("night");
+    expect(resolvePhaseTone("Night_Witch")).toBe("night");
+    expect(resolvePhaseTone("Dawn_Hunter")).toBe("day");
+    expect(resolvePhaseTone("Dawn_LastWords")).toBe("day");
+    expect(resolvePhaseTone("Day_Discuss")).toBe("day");
+    expect(resolvePhaseTone("Day_Vote")).toBe("day");
+    expect(resolvePhaseTone("Night_Witch", "dawn_announced")).toBe("day");
+    expect(resolvePhaseTone("Day_Vote", "night_started")).toBe("night");
+    expect(resolvePhaseTone("Day_Vote", "game_over")).toBe("neutral");
+
+    expect(resolveDayNightThemeMode("contrast")).toBe("contrast");
+    expect(resolveDayNightThemeMode("subtle")).toBe("subtle");
+    expect(resolveDayNightThemeMode("soft")).toBe("subtle");
+    expect(resolveDayNightThemeMode("off")).toBe("off");
+    expect(resolveDayNightThemeMode("disabled")).toBe("off");
+    expect(resolveDayNightThemeMode("unknown")).toBe("contrast");
+
+    let mode = DAY_NIGHT_THEME_MODES[0]!;
+    for (let i = 0; i < DAY_NIGHT_THEME_MODES.length; i++) {
+      mode = nextDayNightThemeMode(mode, 1);
+    }
+    expect(mode).toBe(DAY_NIGHT_THEME_MODES[0]!);
+
+    // Every built-in theme has distinct light-day vs dark-night contrast and readable ink/accents
+    for (const id of THEME_IDS) {
+      if (id === "system") continue;
+      const base = THEMES[id];
+      const dayContrast = resolvePhaseTheme(id, "day", "contrast");
+      const nightContrast = resolvePhaseTheme(id, "night", "contrast");
+      const daySubtle = resolvePhaseTheme(id, "day", "subtle");
+      const nightSubtle = resolvePhaseTheme(id, "night", "subtle");
+      const dayOff = resolvePhaseTheme(id, "day", "off");
+
+      expect(dayContrast).toEqual(DAY_THEMES[id]);
+      expect(dayOff).toEqual(base);
+
+      const baseLum = getRelativeLuminance(base.bg.panel)!;
+      const dayContrastLum = getRelativeLuminance(dayContrast.bg.panel)!;
+      const nightContrastLum = getRelativeLuminance(nightContrast.bg.panel)!;
+      const daySubtleLum = getRelativeLuminance(daySubtle.bg.panel)!;
+      const nightSubtleLum = getRelativeLuminance(nightSubtle.bg.panel)!;
+
+      expect(dayContrastLum).toBeGreaterThan(0.65);
+      expect(nightContrastLum).toBeLessThan(0.06);
+      expect(dayContrastLum - nightContrastLum).toBeGreaterThan(0.6);
+      expect(daySubtleLum).toBeGreaterThan(baseLum);
+      expect(baseLum).toBeGreaterThan(nightSubtleLum);
+
+      // Primary ink contrast on panel must stay crisp in both day and night
+      expect(getContrastRatio(dayContrast.ink.primary, dayContrast.bg.panel)!).toBeGreaterThan(6.5);
+      expect(getContrastRatio(nightContrast.ink.primary, nightContrast.bg.panel)!).toBeGreaterThan(6.5);
+      expect(getContrastRatio(daySubtle.ink.primary, daySubtle.bg.panel)!).toBeGreaterThan(5.5);
+
+      // Daylight accents must stay readable both on light panel and behind light inverse ink
+      for (const accent of Object.values(dayContrast.accent)) {
+        expect(getContrastRatio(accent, dayContrast.bg.panel)!).toBeGreaterThan(3.4);
+        expect(getContrastRatio(accent, dayContrast.ink.inverse)!).toBeGreaterThan(3.8);
+      }
+    }
+
+    // System theme with dark terminal synthesizes light day and dark night
+    const darkTerminal = {
+      defaultBackground: "#1e1e2e",
+      defaultForeground: "#cdd6f4",
+      palette: ["#45475a", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#cba6f7"],
+      cursorColor: null,
+      mouseForeground: null,
+      mouseBackground: null,
+      tekForeground: null,
+      tekBackground: null,
+      highlightBackground: null,
+      highlightForeground: null,
+    };
+    const sysDarkDay = resolvePhaseTheme("system", "day", "contrast", darkTerminal);
+    const sysDarkNight = resolvePhaseTheme("system", "night", "contrast", darkTerminal);
+    expect(getRelativeLuminance(sysDarkDay.bg.panel)!).toBeGreaterThan(0.6);
+    expect(getRelativeLuminance(sysDarkNight.bg.panel)!).toBeLessThan(0.08);
+    expect(getContrastRatio(sysDarkDay.ink.primary, sysDarkDay.bg.panel)!).toBeGreaterThan(6.5);
+
+    // System theme with light terminal synthesizes dark night and preserves light day
+    const lightTerminal = {
+      ...darkTerminal,
+      defaultBackground: "#eff1f5",
+      defaultForeground: "#4c4f69",
+    };
+    const sysLightDay = resolvePhaseTheme("system", "day", "contrast", lightTerminal);
+    const sysLightNight = resolvePhaseTheme("system", "night", "contrast", lightTerminal);
+    expect(getRelativeLuminance(sysLightDay.bg.panel)!).toBeGreaterThan(0.6);
+    expect(getRelativeLuminance(sysLightNight.bg.panel)!).toBeLessThan(0.08);
+    expect(getContrastRatio(sysLightNight.ink.primary, sysLightNight.bg.panel)!).toBeGreaterThan(6.5);
+
+    // System fallback without OSC still transitions between light day and dark night
+    const sysFallbackDay = resolvePhaseTheme("system", "day", "contrast", null);
+    const sysFallbackNight = resolvePhaseTheme("system", "night", "contrast", null);
+    expect(getRelativeLuminance(sysFallbackDay.bg.panel)!).toBeGreaterThan(0.65);
+    expect(getRelativeLuminance(sysFallbackNight.bg.panel)!).toBeLessThan(0.06);
+  });
+
   test("resolves cross-platform tui.json and profiles.json paths (POSIX & Windows %APPDATA%)", () => {
     expect(
       getTuiConfigPath("linux", { HOME: "/home/alice" }, "/home/alice"),
@@ -179,7 +289,9 @@ describe("@lupus/tui helpers & demo bot", () => {
     const tuiPath = join(dir, "nested", "tui.json");
     const profilesPath = join(dir, "nested", "profiles.json");
     const prevEnvTheme = process.env.LUPUS_THEME;
+    const prevEnvDayNight = process.env.LUPUS_DAY_NIGHT_THEME;
     delete process.env.LUPUS_THEME;
+    delete process.env.LUPUS_DAY_NIGHT_THEME;
 
     try {
       // Missing tui.json falls back to defaults
@@ -193,6 +305,7 @@ describe("@lupus/tui helpers & demo bot", () => {
           humanSeat: 8,
           profileId: "custom:deepseek",
           theme: "tokyo-night",
+          dayNightTheme: "subtle",
           saveReplay: false,
           messageWidth: 96,
           messageAlign: "center",
@@ -241,6 +354,7 @@ describe("@lupus/tui helpers & demo bot", () => {
       expect(loaded.humanSeat).toBe(8);
       expect(loaded.profileId).toBe("custom:deepseek");
       expect(loaded.theme).toBe("tokyo-night");
+      expect(loaded.dayNightTheme).toBe("subtle");
       expect(loaded.saveReplay).toBe(false);
       expect(loaded.messageWidth).toBe(108);
       expect(loaded.messageAlign).toBe("center");
@@ -314,6 +428,9 @@ describe("@lupus/tui helpers & demo bot", () => {
     } finally {
       if (prevEnvTheme !== undefined) {
         process.env.LUPUS_THEME = prevEnvTheme;
+      }
+      if (prevEnvDayNight !== undefined) {
+        process.env.LUPUS_DAY_NIGHT_THEME = prevEnvDayNight;
       }
       rmSync(dir, { recursive: true, force: true });
     }

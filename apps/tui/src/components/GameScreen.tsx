@@ -41,7 +41,15 @@ import {
   PHASE_LABELS,
   type ConnectionWarningLogItem,
 } from "../format.ts";
-import { GLYPH, THICK_RAIL_CHARS, useTheme } from "../theme.ts";
+import {
+  DAY_NIGHT_THEME_LABELS,
+  GLYPH,
+  PhaseThemeProvider,
+  resolvePhaseTone,
+  THICK_RAIL_CHARS,
+  usePhaseTheme,
+  useTheme,
+} from "../theme.ts";
 import { EventFeed } from "./EventFeed.tsx";
 import { HumanActionBar } from "./HumanActionBar.tsx";
 import { InspectorPanel } from "./InspectorPanel.tsx";
@@ -88,7 +96,7 @@ export function GameScreen({
   onUpdateSettings,
   onExitToLobby,
 }: GameScreenProps) {
-  const { theme, cycleTheme } = useTheme();
+  const { cycleTheme, dayNightMode, cycleDayNightMode } = useTheme();
   const { width: termWidth, height: termHeight } = useTerminalDimensions();
   const runnerRef = useRef<GameRunner | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -365,6 +373,11 @@ export function GameScreen({
       return;
     }
 
+    if (key.name === "n" && !humanPrompt) {
+      cycleDayNightMode(1);
+      return;
+    }
+
     if (key.name === "t" && !humanPrompt) {
       setShowThoughts((v) => !v);
       return;
@@ -419,7 +432,9 @@ export function GameScreen({
     : playerView?.seats ?? [];
 
   const selectedGodSeat = godView?.seats.find((s) => s.seat === selectedSeat);
-  const isNightPhase = displayPhase.startsWith("Night");
+  const phaseTone = resolvePhaseTone(displayPhase);
+  const theme = usePhaseTheme(phaseTone);
+  const isNightPhase = phaseTone === "night";
 
   const winnerIsWolves = godView?.winner === "werewolves";
   const statusText = isStopped
@@ -754,12 +769,13 @@ export function GameScreen({
   );
 
   return (
-    <box
-      flexDirection="column"
-      width="100%"
-      height="100%"
-      backgroundColor={theme.bg.canvas}
-    >
+    <PhaseThemeProvider phaseTone={phaseTone}>
+      <box
+        flexDirection="column"
+        width="100%"
+        height="100%"
+        backgroundColor={theme.bg.canvas}
+      >
       {/* Borderless Top Chrome Strip */}
       <box
         flexShrink={0}
@@ -830,18 +846,42 @@ export function GameScreen({
           { key: "t", label: "独白" },
           { key: "d", label: "明细" },
           { key: "c", label: "主题" },
+          { key: "n", label: "昼夜" },
           { key: "q", label: "返回" },
         ]}
         right={
           <text>
-            <span fg={theme.accent.gold}>{`${GLYPH.swatch} `}</span>
-            <span fg={theme.ink.secondary}>{theme.name}</span>
+            <span
+              fg={
+                dayNightMode !== "off" && phaseTone === "night"
+                  ? theme.accent.slateBlue
+                  : theme.accent.gold
+              }
+            >
+              {`${
+                dayNightMode !== "off" && phaseTone === "night"
+                  ? GLYPH.night
+                  : dayNightMode !== "off" && phaseTone === "day"
+                    ? GLYPH.day
+                    : GLYPH.swatch
+              } `}
+            </span>
+            <span fg={theme.ink.secondary}>
+              {dayNightMode === "off"
+                ? theme.name
+                : phaseTone === "night"
+                  ? `${theme.name} · 夜`
+                  : phaseTone === "day"
+                    ? `${theme.name} · 昼`
+                    : `${theme.name} · ${DAY_NIGHT_THEME_LABELS[dayNightMode]}`}
+            </span>
             {replayPath ? (
               <span fg={theme.ink.faint}>{`  ${basename(replayPath)}`}</span>
             ) : null}
           </text>
         }
       />
-    </box>
+      </box>
+    </PhaseThemeProvider>
   );
 }

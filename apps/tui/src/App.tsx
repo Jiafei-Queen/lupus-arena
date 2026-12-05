@@ -12,7 +12,7 @@ import {
 import { GameScreen } from "./components/GameScreen.tsx";
 import { Lobby } from "./components/Lobby.tsx";
 import { ReplayScreen } from "./components/ReplayScreen.tsx";
-import { ThemeProvider, type ThemeId } from "./theme.ts";
+import { ThemeProvider, type DayNightThemeMode, type ThemeId } from "./theme.ts";
 
 export interface AppProps {
   initialReplayPath?: string;
@@ -50,6 +50,13 @@ export function App({ initialReplayPath, autoStartDemo }: AppProps) {
   const handleChangeTheme = useCallback(
     (nextTheme: ThemeId) => {
       updateSettings({ theme: nextTheme });
+    },
+    [updateSettings],
+  );
+
+  const handleChangeDayNightMode = useCallback(
+    (nextMode: DayNightThemeMode) => {
+      updateSettings({ dayNightTheme: nextMode });
     },
     [updateSettings],
   );
@@ -145,6 +152,8 @@ export function App({ initialReplayPath, autoStartDemo }: AppProps) {
     <ThemeProvider
       themeId={settings.theme}
       onChangeTheme={handleChangeTheme}
+      dayNightMode={settings.dayNightTheme}
+      onChangeDayNightMode={handleChangeDayNightMode}
       systemPalette={systemPalette}
     >
       {content}
