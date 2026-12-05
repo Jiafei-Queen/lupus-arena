@@ -1,0 +1,19 @@
+{
+  "name": "lupus",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TUI-first AI Werewolf arena and game engine supporting Web and Desktop clients",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "tui": "bun --filter @lupus/tui dev",
+    "typecheck": "bun --filter '*' typecheck",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.8.0"
+  }
+}

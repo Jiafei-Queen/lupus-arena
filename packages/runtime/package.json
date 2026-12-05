@@ -1,0 +1,17 @@
+{
+  "name": "@lupus/runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@lupus/ai": "workspace:*",
+    "@lupus/core": "workspace:*",
+    "@lupus/protocol": "workspace:*"
+  }
+}
