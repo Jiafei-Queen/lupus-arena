@@ -3,7 +3,7 @@ import type { HumanPromptRequest } from "@lupus/runtime";
 import { useKeyboard } from "@opentui/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { TOOL_LABELS } from "../format.ts";
-import { GLYPH, useTheme } from "../theme.ts";
+import { GLYPH, THICK_RAIL_CHARS, useTheme } from "../theme.ts";
 
 type SpeechTool = "day_speak" | "last_words" | "wolf_chat";
 
@@ -203,107 +203,175 @@ export function HumanActionBar({ request }: HumanActionBarProps) {
     <box
       flexShrink={0}
       flexDirection="column"
-      backgroundColor={theme.bg.surface}
-      border={["top"]}
-      borderColor={theme.accent.gold}
-      paddingLeft={2}
-      paddingRight={2}
-      paddingTop={1}
-      paddingBottom={1}
+      backgroundColor={theme.bg.panel}
     >
-      <text>
-        <span fg={theme.accent.gold}>
-          <strong>{`${GLYPH.target} 轮到你行动`}</strong>
-        </span>
-        <span fg={theme.ink.muted}>{`  ${request.seat}号  ${TOOL_LABELS[pending.tool]}`}</span>
+      {/* Gold-accented Action Header Cap */}
+      <box
+        flexShrink={0}
+        height={1}
+        backgroundColor={theme.bg.dayTint}
+        paddingRight={1}
+        flexDirection="row"
+        justifyContent="space-between"
+        alignItems="center"
+      >
+        <text>
+          <span bg={theme.accent.gold} fg={theme.ink.inverse}>
+            <strong>{` ${GLYPH.target} 轮到你行动 `}</strong>
+          </span>
+          <span fg={theme.ink.primary}>
+            <strong>{`  ${request.seat}号 · ${TOOL_LABELS[pending.tool]}`}</strong>
+          </span>
+        </text>
         {isTextTool && spokenCount > 0 ? (
-          <span fg={theme.accent.sage}>{`  已发 ${spokenCount}/${maxTurnMessages} 条`}</span>
-        ) : null}
-      </text>
-      <text fg={theme.ink.secondary}>{pending.promptHint}</text>
-
-      {isTextTool && speechTool ? (
-        <box flexDirection="column" marginTop={1}>
-          <box flexDirection="row" alignItems="center" gap={1} height={1}>
-            <text fg={theme.accent.gold}>{GLYPH.selected}</text>
-            <input
-              focused
-              value={textValue}
-              placeholder={
-                spokenCount > 0
-                  ? "继续补充（Enter 发送），或空回车 / Tab 过麦..."
-                  : "输入短句按 Enter 发送（可连发多条），Tab / /pass 过麦..."
-              }
-              style={{ flexGrow: 1 }}
-              onInput={setTextValue}
-              onSubmit={(val) => {
-                const trimmed = val.trim();
-                if (trimmed === "/pass" || trimmed === "/过") {
-                  passMic(false);
-                  return;
-                }
-                if (!trimmed) {
-                  if (spokenCount > 0) {
-                    passMic(false);
-                  } else {
-                    setErrorMsg("请输入发言内容，或按 Tab / 输入 /pass 直接过麦。");
-                  }
-                  return;
-                }
-                const autoDone = spokenCount + 1 >= maxTurnMessages;
-                submitAction({
-                  tool: speechTool,
-                  message: trimmed,
-                  done: autoDone,
-                });
-              }}
-            />
-            <box
-              flexShrink={0}
-              paddingLeft={1}
-              paddingRight={1}
-              backgroundColor={
-                spokenCount > 0 ? theme.accent.gold : theme.bg.elevated
-              }
-              onMouseDown={() => passMic(true)}
-            >
-              <text
-                fg={spokenCount > 0 ? theme.ink.inverse : theme.ink.secondary}
-              >
-                {spokenCount > 0 ? "过麦 (Tab)" : "直接过 (Tab)"}
-              </text>
-            </box>
-          </box>
-          <text fg={theme.ink.muted}>
-            {spokenCount > 0
-              ? "Enter 继续发送  |  空行 Enter / Tab / /pass 结束发言过麦"
-              : "Enter 发送一条（不会立刻切人）  |  Tab / /pass 过麦"}
+          <text>
+            <span bg={theme.accentTint.sage} fg={theme.accent.sage}>
+              {` 已发 ${spokenCount}/${maxTurnMessages} 条 `}
+            </span>
           </text>
-        </box>
-      ) : (
-        <box flexDirection="row" gap={1} flexWrap="wrap" marginTop={1}>
-          {options.map((opt, idx) => {
-            const active = idx === selectedIdx;
-            return (
+        ) : null}
+      </box>
+
+      {/* Action Body */}
+      <box
+        flexDirection="column"
+        backgroundColor={theme.bg.surface}
+        border={["left"]}
+        borderColor={theme.accent.gold}
+        customBorderChars={THICK_RAIL_CHARS}
+        paddingLeft={1}
+        paddingRight={2}
+        paddingBottom={0}
+        gap={1}
+      >
+        <text fg={theme.ink.secondary}>{pending.promptHint}</text>
+
+        {isTextTool && speechTool ? (
+          <box flexDirection="column" gap={0}>
+            <box flexDirection="row" alignItems="center" gap={1} height={1}>
               <box
-                key={`${opt.label}-${idx}`}
+                flexGrow={1}
+                flexDirection="row"
+                alignItems="center"
+                gap={1}
+                height={1}
                 paddingLeft={1}
                 paddingRight={1}
-                backgroundColor={active ? theme.accent.gold : theme.bg.elevated}
+                backgroundColor={theme.bg.elevated}
               >
-                <text fg={active ? theme.ink.inverse : theme.ink.primary}>
-                  {active ? `${GLYPH.selected} ${opt.label}` : opt.label}
+                <text fg={theme.accent.gold}>{GLYPH.selected}</text>
+                <input
+                  focused
+                  value={textValue}
+                  placeholder={
+                    spokenCount > 0
+                      ? "继续补充（Enter 发送），或空回车 / Tab 过麦..."
+                      : "输入短句按 Enter 发送（可连发多条），Tab / /pass 过麦..."
+                  }
+                  style={{ flexGrow: 1 }}
+                  onInput={setTextValue}
+                  onSubmit={(val) => {
+                    const trimmed = val.trim();
+                    if (trimmed === "/pass" || trimmed === "/过") {
+                      passMic(false);
+                      return;
+                    }
+                    if (!trimmed) {
+                      if (spokenCount > 0) {
+                        passMic(false);
+                      } else {
+                        setErrorMsg("请输入发言内容，或按 Tab / 输入 /pass 直接过麦。");
+                      }
+                      return;
+                    }
+                    const autoDone = spokenCount + 1 >= maxTurnMessages;
+                    submitAction({
+                      tool: speechTool,
+                      message: trimmed,
+                      done: autoDone,
+                    });
+                  }}
+                />
+              </box>
+              <box
+                flexShrink={0}
+                paddingLeft={1}
+                paddingRight={1}
+                backgroundColor={
+                  spokenCount > 0 ? theme.accent.gold : theme.bg.elevated
+                }
+                onMouseDown={() => passMic(true)}
+              >
+                <text
+                  fg={spokenCount > 0 ? theme.ink.inverse : theme.ink.secondary}
+                >
+                  <strong>{spokenCount > 0 ? "过麦 (Tab)" : "直接过 (Tab)"}</strong>
                 </text>
               </box>
-            );
-          })}
-          <text fg={theme.ink.muted}>{"  ←→ 切换   Enter 确认"}</text>
-        </box>
-      )}
+            </box>
+            <text>
+              <span bg={theme.bg.elevated} fg={theme.ink.primary}>
+                {" Enter "}
+              </span>
+              <span fg={theme.ink.muted}>
+                {spokenCount > 0 ? " 继续发送  " : " 发送一条（不立刻切人）  "}
+              </span>
+              <span bg={theme.bg.elevated} fg={theme.ink.primary}>
+                {" Tab "}
+              </span>
+              <span fg={theme.ink.muted}>
+                {spokenCount > 0 ? " 或空回车 / /pass 结束过麦" : " 或 /pass 直接过麦"}
+              </span>
+            </text>
+          </box>
+        ) : (
+          <box flexDirection="column" gap={0}>
+            <box flexDirection="row" gap={1} flexWrap="wrap">
+              {options.map((opt, idx) => {
+                const active = idx === selectedIdx;
+                return (
+                  <box
+                    key={`${opt.label}-${idx}`}
+                    paddingLeft={1}
+                    paddingRight={1}
+                    backgroundColor={active ? theme.accent.gold : theme.bg.elevated}
+                  >
+                    <text fg={active ? theme.ink.inverse : theme.ink.primary}>
+                      {active ? (
+                        <strong>{`${GLYPH.selected} ${opt.label}`}</strong>
+                      ) : (
+                        opt.label
+                      )}
+                    </text>
+                  </box>
+                );
+              })}
+            </box>
+            <text>
+              <span bg={theme.bg.elevated} fg={theme.ink.primary}>
+                {" ←→ "}
+              </span>
+              <span fg={theme.ink.muted}>{" 切换  "}</span>
+              <span bg={theme.bg.elevated} fg={theme.ink.primary}>
+                {" Enter "}
+              </span>
+              <span fg={theme.ink.muted}>{" 确认  "}</span>
+              <span bg={theme.bg.elevated} fg={theme.ink.primary}>
+                {" 1-9 / 0 "}
+              </span>
+              <span fg={theme.ink.muted}>{" 快选座位 / 弃权"}</span>
+            </text>
+          </box>
+        )}
 
-      {errorMsg ? (
-        <text fg={theme.accent.crimson}>{`${GLYPH.warn} ${errorMsg}`}</text>
-      ) : null}
+        {errorMsg ? (
+          <text>
+            <span bg={theme.accentTint.crimson} fg={theme.accent.crimson}>
+              {` ${GLYPH.warn} ${errorMsg} `}
+            </span>
+          </text>
+        ) : null}
+      </box>
     </box>
   );
 }

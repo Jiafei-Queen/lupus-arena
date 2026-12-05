@@ -24,11 +24,12 @@ import {
 } from "../config.ts";
 import { createDemoBotController } from "../demo-bot.ts";
 import { CAMP_LABELS, PHASE_LABELS } from "../format.ts";
-import { GLYPH, useTheme } from "../theme.ts";
+import { GLYPH, THICK_RAIL_CHARS, useTheme } from "../theme.ts";
 import { EventFeed } from "./EventFeed.tsx";
 import { HumanActionBar } from "./HumanActionBar.tsx";
 import { InspectorPanel } from "./InspectorPanel.tsx";
 import { SeatList } from "./SeatList.tsx";
+import { KeycapFooter } from "./ui.tsx";
 
 interface GameScreenProps {
   config: GameLaunchConfig;
@@ -294,6 +295,7 @@ export function GameScreen({
   const selectedGodSeat = godView?.seats.find((s) => s.seat === selectedSeat);
   const isNightPhase = displayPhase.startsWith("Night");
 
+  const winnerIsWolves = godView?.winner === "werewolves";
   const statusText = isGameOver
     ? `${GLYPH.diamond} ${godView?.winner ? CAMP_LABELS[godView.winner] : "结束"}胜`
     : paused
@@ -303,12 +305,46 @@ export function GameScreen({
         : `${GLYPH.alive} 进行中`;
 
   const statusColor = isGameOver
-    ? theme.accent.sage
+    ? winnerIsWolves
+      ? theme.accent.crimson
+      : theme.accent.sage
     : paused
       ? theme.accent.gold
       : humanPrompt
         ? theme.accent.amber
         : theme.accent.sage;
+
+  const statusBg = isGameOver
+    ? winnerIsWolves
+      ? theme.accentTint.crimson
+      : theme.accentTint.sage
+    : paused
+      ? theme.accentTint.gold
+      : humanPrompt
+        ? theme.accentTint.amber
+        : theme.accentTint.sage;
+
+  const phaseBg = isGameOver
+    ? winnerIsWolves
+      ? theme.bg.errorTint
+      : theme.bg.successTint
+    : isNightPhase
+      ? theme.bg.nightTint
+      : theme.bg.dayTint;
+
+  const phaseColor = isGameOver
+    ? winnerIsWolves
+      ? theme.accent.crimson
+      : theme.accent.sage
+    : isNightPhase
+      ? theme.accent.slateBlue
+      : theme.accent.gold;
+
+  const phaseGlyph = isGameOver
+    ? GLYPH.diamond
+    : isNightPhase
+      ? GLYPH.night
+      : GLYPH.day;
 
   return (
     <box
@@ -317,54 +353,55 @@ export function GameScreen({
       height="100%"
       backgroundColor={theme.bg.canvas}
     >
-      {/* Top Bar */}
+      {/* Borderless Top Chrome Strip */}
       <box
         flexShrink={0}
-        height={2}
+        height={1}
         backgroundColor={theme.bg.panel}
-        border={["bottom"]}
-        borderColor={theme.border.subtle}
-        paddingLeft={2}
-        paddingRight={2}
+        paddingLeft={1}
+        paddingRight={1}
         flexDirection="row"
         justifyContent="space-between"
         alignItems="center"
       >
         <text>
-          <span fg={theme.accent.gold}>
-            <strong>LUPUS</strong>
+          <span bg={theme.accent.gold} fg={theme.ink.inverse}>
+            <strong>{" LUPUS "}</strong>
           </span>
-          <span fg={theme.ink.faint}>{"   "}</span>
-          <span fg={theme.ink.secondary}>{PRESETS[config.presetId].name}</span>
-          <span fg={theme.ink.faint}>{"   "}</span>
-          <span fg={isNightPhase ? theme.accent.slateBlue : theme.accent.gold}>
-            {`${isNightPhase ? GLYPH.night : GLYPH.day} 第 ${displayDay} 天`}
+          <span fg={theme.ink.secondary}>{`  ${PRESETS[config.presetId].name}  `}</span>
+          <span bg={phaseBg} fg={phaseColor}>
+            <strong>{` ${phaseGlyph} 第 ${displayDay} 天 · ${PHASE_LABELS[displayPhase]} `}</strong>
           </span>
-          <span fg={theme.ink.muted}>{`  ${PHASE_LABELS[displayPhase]}`}</span>
         </text>
         <text>
           <span fg={theme.ink.secondary}>
             {config.mode === "spectator"
               ? "上帝观战"
               : isGameOver
-                ? `玩家 ${config.humanSeat}号（已解锁复盘）`
+                ? `玩家 ${config.humanSeat}号（复盘）`
                 : `玩家 ${config.humanSeat}号`}
           </span>
-          <span fg={theme.ink.faint}>{"   "}</span>
-          <span fg={statusColor}>{statusText}</span>
+          <span>{"  "}</span>
+          <span bg={statusBg} fg={statusColor}>
+            <strong>{` ${statusText} `}</strong>
+          </span>
         </text>
       </box>
 
-      {/* Main 2-Column Body: Left Sidebar (Seats + Inspector) | Main Column (Feed + Input) */}
-      <box flexDirection="row" flexGrow={1} width="100%">
-        <box
-          width={32}
-          flexShrink={0}
-          flexDirection="column"
-          backgroundColor={theme.bg.panel}
-          border={["right"]}
-          borderColor={theme.border.subtle}
-        >
+      {/* Main 2-Column Floating Stage (separated by canvas gutters, zero hairlines) */}
+      <box
+        flexDirection="row"
+        flexGrow={1}
+        width="100%"
+        backgroundColor={theme.bg.canvas}
+        paddingLeft={1}
+        paddingRight={1}
+        paddingTop={1}
+        paddingBottom={1}
+        gap={1}
+      >
+        {/* Left Sidebar Column: Floating SeatList + Floating InspectorPanel */}
+        <box width={34} flexShrink={0} flexDirection="column" gap={1}>
           <SeatList
             seats={displaySeats}
             selectedSeat={selectedSeat}
@@ -389,11 +426,8 @@ export function GameScreen({
           />
         </box>
 
-        <box
-          flexGrow={1}
-          flexDirection="column"
-          backgroundColor={theme.bg.canvas}
-        >
+        {/* Main Feed Column: Floating EventFeed + Optional Error / Human Dock */}
+        <box flexGrow={1} flexDirection="column" gap={1}>
           <EventFeed
             events={displayEvents}
             seats={displaySeats}
@@ -405,65 +439,53 @@ export function GameScreen({
             onFocus={() => setFocusPane("feed")}
           />
 
-          {/* Error Strip scoped to main column */}
+          {/* Floating Error Callout scoped to main column */}
           {errorMessage ? (
             <box
               flexShrink={0}
               backgroundColor={theme.bg.errorTint}
-              border={["top"]}
+              border={["left"]}
               borderColor={theme.accent.crimson}
-              paddingLeft={2}
+              customBorderChars={THICK_RAIL_CHARS}
+              paddingLeft={1}
               paddingRight={2}
             >
-              <text fg={theme.accent.crimson}>
-                {`${GLYPH.warn} 运行错误：${errorMessage}`}
+              <text>
+                <span bg={theme.accent.crimson} fg={theme.ink.inverse}>
+                  <strong>{` ${GLYPH.warn} 运行错误 `}</strong>
+                </span>
+                <span fg={theme.ink.primary}>{`  ${errorMessage}`}</span>
               </text>
             </box>
           ) : null}
 
-          {/* Human Action Bar strictly confined to main column */}
+          {/* Floating Human Action Dock strictly confined to main column */}
           {humanPrompt ? <HumanActionBar request={humanPrompt} /> : null}
         </box>
       </box>
 
-      {/* Bottom Keybind Footer */}
-      <box
-        flexShrink={0}
-        height={2}
-        backgroundColor={theme.bg.panel}
-        border={["top"]}
-        borderColor={theme.border.subtle}
-        paddingLeft={2}
-        paddingRight={2}
-        flexDirection="row"
-        justifyContent="space-between"
-        alignItems="center"
-      >
-        <text>
-          <span fg={theme.ink.primary}>Tab</span>
-          <span fg={theme.ink.muted}> 切面板   </span>
-          <span fg={theme.ink.primary}>↑↓</span>
-          <span fg={theme.ink.muted}> 滚动/选座   </span>
-          <span fg={theme.ink.primary}>1-9</span>
-          <span fg={theme.ink.muted}> 快选   </span>
-          <span fg={theme.ink.primary}>Space</span>
-          <span fg={theme.ink.muted}> 暂停   </span>
-          <span fg={theme.ink.primary}>t</span>
-          <span fg={theme.ink.muted}> 独白   </span>
-          <span fg={theme.ink.primary}>d</span>
-          <span fg={theme.ink.muted}> 明细   </span>
-          <span fg={theme.ink.primary}>c</span>
-          <span fg={theme.ink.muted}> 主题   </span>
-          <span fg={theme.ink.primary}>q</span>
-          <span fg={theme.ink.muted}> 返回</span>
-        </text>
-        <text>
-          <span fg={theme.ink.muted}>{theme.name}</span>
-          {replayPath ? (
-            <span fg={theme.ink.faint}>{`   ${basename(replayPath)}`}</span>
-          ) : null}
-        </text>
-      </box>
+      {/* Borderless Keycap Footer */}
+      <KeycapFooter
+        items={[
+          { key: "Tab", label: "切面板" },
+          { key: "↑↓", label: "滚动/选座" },
+          { key: "1-9", label: "快选" },
+          { key: "Space", label: "暂停" },
+          { key: "t", label: "独白" },
+          { key: "d", label: "明细" },
+          { key: "c", label: "主题" },
+          { key: "q", label: "返回" },
+        ]}
+        right={
+          <text>
+            <span fg={theme.accent.gold}>{`${GLYPH.swatch} `}</span>
+            <span fg={theme.ink.secondary}>{theme.name}</span>
+            {replayPath ? (
+              <span fg={theme.ink.faint}>{`  ${basename(replayPath)}`}</span>
+            ) : null}
+          </text>
+        }
+      />
     </box>
   );
 }

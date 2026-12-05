@@ -64,6 +64,11 @@ describe("@lupus/tui helpers & demo bot", () => {
     let cur = THEME_IDS[0]!;
     for (let i = 0; i < THEME_IDS.length; i++) {
       expect(THEMES[cur].roles.werewolf.length).toBeGreaterThan(0);
+      expect(THEMES[cur].roleTint.werewolf.length).toBeGreaterThan(0);
+      expect(THEMES[cur].accentTint.gold.length).toBeGreaterThan(0);
+      expect(THEMES[cur].bg.nightTint.length).toBeGreaterThan(0);
+      expect(THEMES[cur].bg.dayTint.length).toBeGreaterThan(0);
+      expect(THEMES[cur].bg.thoughtTint.length).toBeGreaterThan(0);
       cur = nextThemeId(cur, 1);
     }
     expect(cur).toBe(THEME_IDS[0]!);

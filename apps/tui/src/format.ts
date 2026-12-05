@@ -71,18 +71,26 @@ export type EventCategory =
 
 export type SpeechTone = "public" | "wolf" | "last_words" | "pk";
 
+export type DividerTone =
+  | "night"
+  | "day"
+  | "victory_villagers"
+  | "victory_wolves";
+
 export interface FormattedEvent {
   seq: number;
   day: number;
   category: EventCategory;
   tag: string;
   tagColor: string;
+  tagBg?: string;
   actorSeat?: SeatId;
   body: string;
   bodyColor?: string;
   accentColor?: string;
   glyph?: string;
   speechTone?: SpeechTone;
+  dividerTone?: DividerTone;
   isPrivate?: boolean;
 }
 
@@ -125,6 +133,7 @@ export function formatEvent(
         seq: event.seq,
         day: event.day,
         category: "divider",
+        dividerTone: "night",
         glyph: GLYPH.night,
         tag: `第 ${event.day} 夜`,
         tagColor: theme.accent.slateBlue,
@@ -140,6 +149,7 @@ export function formatEvent(
         speechTone: "wolf",
         tag: "狼队密谈",
         tagColor: theme.accent.crimson,
+        tagBg: theme.accentTint.crimson,
         accentColor: theme.accent.crimson,
         actorSeat: event.seat,
         body: event.message,
@@ -167,6 +177,7 @@ export function formatEvent(
         glyph: GLYPH.diamond,
         tag: "狼刀锁定",
         tagColor: theme.accent.crimson,
+        tagBg: theme.accentTint.crimson,
         body: `袭击 ${event.target}号${event.tied ? "（平票随机）" : ""}`,
         bodyColor: theme.ink.primary,
         isPrivate: true,
@@ -180,6 +191,7 @@ export function formatEvent(
         glyph: GLYPH.target,
         tag: "预言家查验",
         tagColor: theme.accent.slateBlue,
+        tagBg: theme.accentTint.slateBlue,
         actorSeat: event.seat,
         body: `${event.seat}号 查验 ${event.target}号 ${GLYPH.arrow} ${
           event.alignment === "werewolf" ? "狼人（查杀）" : "好人（金水）"
@@ -220,6 +232,7 @@ export function formatEvent(
         glyph: GLYPH.diamondOpen,
         tag: "女巫行动",
         tagColor: theme.accent.plum,
+        tagBg: theme.accentTint.plum,
         actorSeat: event.seat,
         body: `${event.seat}号 ${desc}`,
         bodyColor: theme.ink.primary,
@@ -232,6 +245,7 @@ export function formatEvent(
         seq: event.seq,
         day: event.day,
         category: "divider",
+        dividerTone: "day",
         glyph: GLYPH.day,
         tag: `第 ${event.day} 天`,
         tagColor: theme.accent.gold,
@@ -249,6 +263,7 @@ export function formatEvent(
         glyph: GLYPH.dead,
         tag: "出局",
         tagColor: theme.accent.crimson,
+        tagBg: theme.accentTint.crimson,
         actorSeat: event.seat,
         body: `${event.seat}号 死亡（${DEATH_CAUSE_LABELS[event.cause]}）`,
         bodyColor: theme.accent.crimson,
@@ -262,6 +277,7 @@ export function formatEvent(
         glyph: GLYPH.target,
         tag: "猎人开枪",
         tagColor: theme.accent.gold,
+        tagBg: theme.accentTint.gold,
         actorSeat: event.seat,
         body:
           event.target !== null
@@ -278,6 +294,7 @@ export function formatEvent(
         speechTone: "last_words",
         tag: "遗言",
         tagColor: theme.accent.plum,
+        tagBg: theme.accentTint.plum,
         accentColor: theme.accent.plum,
         actorSeat: event.seat,
         body: event.message,
@@ -292,6 +309,7 @@ export function formatEvent(
         speechTone: event.isPK ? "pk" : "public",
         tag: event.isPK ? "PK 发言" : "",
         tagColor: event.isPK ? theme.accent.amber : theme.ink.muted,
+        tagBg: event.isPK ? theme.accentTint.amber : undefined,
         accentColor: event.isPK ? theme.accent.amber : theme.border.strong,
         actorSeat: event.seat,
         body: event.message,
@@ -328,6 +346,7 @@ export function formatEvent(
         glyph: GLYPH.diamond,
         tag: "计票结果",
         tagColor: theme.accent.gold,
+        tagBg: theme.accentTint.gold,
         body: `${outcomeStr}${tallyStr ? `（${tallyStr}）` : ""}`,
         bodyColor: theme.ink.primary,
       };
@@ -368,6 +387,8 @@ export function formatEvent(
         seq: event.seq,
         day: event.day,
         category: "divider",
+        dividerTone:
+          event.winner === "villagers" ? "victory_villagers" : "victory_wolves",
         glyph: GLYPH.diamond,
         tag: "终局",
         tagColor:

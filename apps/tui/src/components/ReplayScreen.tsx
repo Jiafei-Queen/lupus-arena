@@ -8,6 +8,7 @@ import { GLYPH, useTheme } from "../theme.ts";
 import { EventFeed } from "./EventFeed.tsx";
 import { InspectorPanel } from "./InspectorPanel.tsx";
 import { SeatList } from "./SeatList.tsx";
+import { KeycapFooter } from "./ui.tsx";
 
 interface ReplayScreenProps {
   filePath: string;
@@ -97,6 +98,7 @@ export function ReplayScreen({ filePath, onExitToLobby }: ReplayScreenProps) {
   const currentDay = lastEvent?.day ?? 0;
   const currentPhase: Phase = lastEvent?.phase ?? "Setup";
   const seatCount = seats.length || 6;
+  const isNightPhase = currentPhase.startsWith("Night");
 
   useKeyboard((key) => {
     if (key.name === "q" || key.name === "escape") {
@@ -170,14 +172,28 @@ export function ReplayScreen({ filePath, onExitToLobby }: ReplayScreenProps) {
     return (
       <box
         flexDirection="column"
+        alignItems="center"
+        justifyContent="center"
         padding={2}
-        gap={1}
         backgroundColor={theme.bg.canvas}
         width="100%"
         height="100%"
       >
-        <text fg={theme.accent.crimson}>{`${GLYPH.warn} 无法加载回放文件：${error}`}</text>
-        <text fg={theme.ink.secondary}>按 Esc 或 q 返回大厅。</text>
+        <box
+          flexDirection="column"
+          gap={1}
+          padding={2}
+          backgroundColor={theme.bg.errorTint}
+          maxWidth={68}
+        >
+          <text>
+            <span bg={theme.accent.crimson} fg={theme.ink.inverse}>
+              <strong>{` ${GLYPH.warn} 加载失败 `}</strong>
+            </span>
+            <span fg={theme.ink.primary}>{`  无法加载回放文件：${error}`}</span>
+          </text>
+          <text fg={theme.ink.secondary}>按 Esc 或 q 返回大厅。</text>
+        </box>
       </box>
     );
   }
@@ -189,48 +205,61 @@ export function ReplayScreen({ filePath, onExitToLobby }: ReplayScreenProps) {
       height="100%"
       backgroundColor={theme.bg.canvas}
     >
-      {/* Top Bar */}
+      {/* Borderless Top Chrome Strip */}
       <box
         flexShrink={0}
-        height={2}
+        height={1}
         backgroundColor={theme.bg.panel}
-        border={["bottom"]}
-        borderColor={theme.border.subtle}
-        paddingLeft={2}
-        paddingRight={2}
+        paddingLeft={1}
+        paddingRight={1}
         flexDirection="row"
         justifyContent="space-between"
         alignItems="center"
       >
         <text>
-          <span fg={theme.accent.plum}>
-            <strong>LUPUS</strong>
+          <span bg={theme.accent.plum} fg={theme.ink.inverse}>
+            <strong>{" LUPUS "}</strong>
           </span>
-          <span fg={theme.ink.muted}>{"  回放"}</span>
-          <span fg={theme.ink.faint}>{"   "}</span>
-          <span fg={theme.ink.secondary}>{meta?.presetId ?? "加载中..."}</span>
-          <span fg={theme.ink.faint}>{"   "}</span>
-          <span fg={theme.accent.gold}>{`第 ${currentDay} 天`}</span>
-          <span fg={theme.ink.muted}>{`  ${PHASE_LABELS[currentPhase]}`}</span>
+          <span bg={theme.accentTint.plum} fg={theme.accent.plum}>
+            {" 回放 "}
+          </span>
+          <span fg={theme.ink.secondary}>{`  ${meta?.presetId ?? "加载中..."}  `}</span>
+          <span
+            bg={isNightPhase ? theme.bg.nightTint : theme.bg.dayTint}
+            fg={isNightPhase ? theme.accent.slateBlue : theme.accent.gold}
+          >
+            <strong>{` ${isNightPhase ? GLYPH.night : GLYPH.day} 第 ${currentDay} 天 · ${PHASE_LABELS[currentPhase]} `}</strong>
+          </span>
         </text>
         <text>
-          <span fg={theme.ink.secondary}>{`${cursor} / ${allEvents.length}`}</span>
-          <span fg={theme.ink.faint}>{"   "}</span>
-          <span fg={autoPlay ? theme.accent.sage : theme.ink.muted}>
-            {autoPlay ? `${GLYPH.play} 自动播放` : `${GLYPH.pause} 手动`}
+          <span bg={theme.bg.surface} fg={theme.ink.primary}>
+            {` ${cursor} / ${allEvents.length} `}
+          </span>
+          <span>{"  "}</span>
+          <span
+            bg={autoPlay ? theme.accentTint.sage : theme.bg.surface}
+            fg={autoPlay ? theme.accent.sage : theme.ink.secondary}
+          >
+            <strong>
+              {autoPlay ? ` ${GLYPH.play} 自动播放 ` : ` ${GLYPH.pause} 手动 `}
+            </strong>
           </span>
         </text>
       </box>
 
-      <box flexDirection="row" flexGrow={1} width="100%">
-        <box
-          width={32}
-          flexShrink={0}
-          flexDirection="column"
-          backgroundColor={theme.bg.panel}
-          border={["right"]}
-          borderColor={theme.border.subtle}
-        >
+      {/* Main 2-Column Floating Stage */}
+      <box
+        flexDirection="row"
+        flexGrow={1}
+        width="100%"
+        backgroundColor={theme.bg.canvas}
+        paddingLeft={1}
+        paddingRight={1}
+        paddingTop={1}
+        paddingBottom={1}
+        gap={1}
+      >
+        <box width={34} flexShrink={0} flexDirection="column" gap={1}>
           <SeatList
             seats={seats}
             selectedSeat={selectedSeat}
@@ -259,38 +288,25 @@ export function ReplayScreen({ filePath, onExitToLobby }: ReplayScreenProps) {
         />
       </box>
 
-      <box
-        flexShrink={0}
-        height={2}
-        backgroundColor={theme.bg.panel}
-        border={["top"]}
-        borderColor={theme.border.subtle}
-        paddingLeft={2}
-        paddingRight={2}
-        flexDirection="row"
-        justifyContent="space-between"
-        alignItems="center"
-      >
-        <text>
-          <span fg={theme.ink.primary}>←→</span>
-          <span fg={theme.ink.muted}> 单步   </span>
-          <span fg={theme.ink.primary}>Space</span>
-          <span fg={theme.ink.muted}> 自动   </span>
-          <span fg={theme.ink.primary}>Home/End</span>
-          <span fg={theme.ink.muted}> 首尾   </span>
-          <span fg={theme.ink.primary}>Tab</span>
-          <span fg={theme.ink.muted}> 切面板   </span>
-          <span fg={theme.ink.primary}>t</span>
-          <span fg={theme.ink.muted}> 独白   </span>
-          <span fg={theme.ink.primary}>d</span>
-          <span fg={theme.ink.muted}> 明细   </span>
-          <span fg={theme.ink.primary}>c</span>
-          <span fg={theme.ink.muted}> 主题   </span>
-          <span fg={theme.ink.primary}>q</span>
-          <span fg={theme.ink.muted}> 返回</span>
-        </text>
-        <text fg={theme.ink.muted}>{theme.name}</text>
-      </box>
+      {/* Borderless Keycap Footer */}
+      <KeycapFooter
+        items={[
+          { key: "←→", label: "单步" },
+          { key: "Space", label: "自动" },
+          { key: "Home/End", label: "首尾" },
+          { key: "Tab", label: "切面板" },
+          { key: "t", label: "独白" },
+          { key: "d", label: "明细" },
+          { key: "c", label: "主题" },
+          { key: "q", label: "返回" },
+        ]}
+        right={
+          <text>
+            <span fg={theme.accent.plum}>{`${GLYPH.swatch} `}</span>
+            <span fg={theme.ink.secondary}>{theme.name}</span>
+          </text>
+        }
+      />
     </box>
   );
 }

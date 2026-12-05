@@ -9,7 +9,13 @@ import {
   ROLE_LABELS,
   type FormattedEvent,
 } from "../format.ts";
-import { GLYPH, useTheme } from "../theme.ts";
+import {
+  BLOCK_RAIL_CHARS,
+  GLYPH,
+  THICK_RAIL_CHARS,
+  useTheme,
+} from "../theme.ts";
+import { PaneHeader } from "./ui.tsx";
 
 interface EventFeedProps {
   events: GameEvent[];
@@ -83,6 +89,7 @@ export function EventFeed({
       return {
         label: ROLE_LABELS[info.role],
         color: theme.roles[info.role],
+        bg: theme.roleTint[info.role],
       };
     }
     return null;
@@ -93,26 +100,41 @@ export function EventFeed({
     const nextItem = idx < visibleItems.length - 1 ? visibleItems[idx + 1] : undefined;
 
     switch (item.category) {
-      case "divider":
+      case "divider": {
+        const bannerBg =
+          item.dividerTone === "night"
+            ? theme.bg.nightTint
+            : item.dividerTone === "victory_villagers"
+              ? theme.bg.successTint
+              : item.dividerTone === "victory_wolves"
+                ? theme.bg.errorTint
+                : theme.bg.dayTint;
+
+        const bannerAccent = item.accentColor ?? item.tagColor;
+
         return (
           <box
             key={item.seq}
-            flexDirection="column"
+            flexDirection="row"
             maxWidth={READABLE_MAX_WIDTH}
-            marginTop={1}
+            marginTop={idx === 0 ? 0 : 1}
             marginBottom={1}
-            border={["top"]}
-            borderColor={theme.border.subtle}
-            paddingTop={1}
+            paddingLeft={1}
+            paddingRight={2}
+            backgroundColor={bannerBg}
+            border={["left"]}
+            borderColor={bannerAccent}
+            customBorderChars={THICK_RAIL_CHARS}
           >
             <text>
-              <span fg={item.tagColor}>
-                <strong>{`${item.glyph ? `${item.glyph} ` : ""}${item.tag}`}</strong>
+              <span bg={bannerAccent} fg={theme.ink.inverse}>
+                <strong>{` ${item.glyph ? `${item.glyph} ` : ""}${item.tag} `}</strong>
               </span>
-              <span fg={theme.ink.secondary}>{`  ${item.body}`}</span>
+              <span fg={theme.ink.primary}>{`  ${item.body}`}</span>
             </text>
           </box>
         );
+      }
 
       case "speech": {
         const isSameGroup = (other?: FormattedEvent) =>
@@ -139,7 +161,9 @@ export function EventFeed({
             ? theme.bg.wolfTint
             : item.speechTone === "last_words"
               ? theme.bg.lastWordsTint
-              : theme.bg.surface;
+              : item.speechTone === "pk"
+                ? theme.bg.pkTint
+                : theme.bg.surface;
 
         return (
           <box
@@ -147,10 +171,11 @@ export function EventFeed({
             flexDirection="column"
             maxWidth={READABLE_MAX_WIDTH}
             marginBottom={hasNextInGroup ? 0 : 1}
-            paddingLeft={2}
+            paddingLeft={1}
             paddingRight={2}
             border={["left"]}
             borderColor={railColor}
+            customBorderChars={BLOCK_RAIL_CHARS}
             backgroundColor={cardBg}
           >
             {!isContinuation ? (
@@ -158,8 +183,22 @@ export function EventFeed({
                 <span fg={theme.ink.primary}>
                   <strong>{`${item.actorSeat ?? "?"}号`}</strong>
                 </span>
-                {role ? <span fg={role.color}>{`  ${role.label}`}</span> : null}
-                {item.tag ? <span fg={item.tagColor}>{`  ${item.tag}`}</span> : null}
+                {role ? (
+                  <>
+                    <span>{" "}</span>
+                    <span bg={role.bg} fg={role.color}>
+                      {` ${role.label} `}
+                    </span>
+                  </>
+                ) : null}
+                {item.tag ? (
+                  <>
+                    <span>{" "}</span>
+                    <span bg={item.tagBg ?? theme.bg.elevated} fg={item.tagColor}>
+                      {` ${item.tag} `}
+                    </span>
+                  </>
+                ) : null}
               </text>
             ) : null}
             <text fg={item.bodyColor ?? theme.ink.primary}>{item.body}</text>
@@ -172,16 +211,17 @@ export function EventFeed({
           <box
             key={item.seq}
             flexDirection="column"
-            maxWidth={READABLE_MAX_WIDTH}
+            maxWidth={READABLE_MAX_WIDTH - 2}
+            marginLeft={2}
             marginBottom={1}
             paddingLeft={2}
-            paddingRight={1}
-            border={["left"]}
-            borderColor={theme.border.subtle}
+            paddingRight={2}
+            backgroundColor={theme.bg.thoughtTint}
           >
             <text>
+              <span fg={theme.ink.faint}>{`${GLYPH.diamondOpen} `}</span>
               <span fg={theme.ink.muted}>{`${item.actorSeat ?? "?"}号 独白`}</span>
-              <span fg={theme.ink.faint}>{`  ${item.tag}`}</span>
+              <span fg={theme.ink.faint}>{`  ${GLYPH.dot}  ${item.tag}`}</span>
             </text>
             <text fg={theme.ink.secondary}>
               <em>{item.body}</em>
@@ -198,8 +238,8 @@ export function EventFeed({
             paddingLeft={1}
           >
             <text>
-              <span fg={item.tagColor}>
-                <strong>{`${item.glyph ?? GLYPH.diamond} ${item.tag}`}</strong>
+              <span bg={item.tagBg ?? theme.bg.surface} fg={item.tagColor}>
+                <strong>{` ${item.glyph ?? GLYPH.diamond} ${item.tag} `}</strong>
               </span>
               <span fg={item.bodyColor ?? theme.ink.primary}>{`  ${item.body}`}</span>
             </text>
@@ -212,15 +252,16 @@ export function EventFeed({
             key={item.seq}
             maxWidth={READABLE_MAX_WIDTH}
             marginBottom={1}
-            paddingLeft={2}
-            paddingRight={1}
+            paddingLeft={1}
+            paddingRight={2}
             border={["left"]}
             borderColor={theme.accent.crimson}
+            customBorderChars={THICK_RAIL_CHARS}
             backgroundColor={theme.bg.errorTint}
           >
             <text>
-              <span fg={theme.accent.crimson}>
-                <strong>{`${GLYPH.warn} ${item.tag}`}</strong>
+              <span bg={theme.accent.crimson} fg={theme.ink.inverse}>
+                <strong>{` ${GLYPH.warn} ${item.tag} `}</strong>
               </span>
               <span fg={theme.ink.primary}>{`  ${item.body}`}</span>
             </text>
@@ -229,7 +270,7 @@ export function EventFeed({
 
       case "detail":
         return (
-          <box key={item.seq} maxWidth={READABLE_MAX_WIDTH} paddingLeft={1}>
+          <box key={item.seq} maxWidth={READABLE_MAX_WIDTH} paddingLeft={2}>
             <text>
               <span fg={theme.ink.faint}>{`${GLYPH.dot} `}</span>
               <span fg={item.tagColor}>{item.tag}</span>
@@ -244,53 +285,38 @@ export function EventFeed({
     <box
       flexGrow={1}
       flexDirection="column"
-      backgroundColor={theme.bg.canvas}
+      backgroundColor={theme.bg.panel}
       onMouseDown={onFocus}
     >
-      {/* Pane Subheader */}
-      <box
-        flexShrink={0}
-        height={2}
-        border={["bottom"]}
-        borderColor={theme.border.subtle}
-        paddingLeft={2}
-        paddingRight={2}
-        flexDirection="row"
-        justifyContent="space-between"
-        alignItems="center"
-      >
-        <text>
-          <span fg={focused ? theme.border.focus : theme.ink.faint}>
-            {focused ? `${GLYPH.bar} ` : "  "}
-          </span>
-          <span fg={focused ? theme.ink.primary : theme.ink.secondary}>
-            <strong>{title}</strong>
-          </span>
-        </text>
-        <text>
-          {hasAnyThought || liveThoughts ? (
-            <>
-              <span fg={showThoughts ? theme.ink.primary : theme.ink.muted}>
-                t
-              </span>
-              <span fg={showThoughts ? theme.accent.gold : theme.ink.muted}>
-                {showThoughts
-                  ? " 独白"
-                  : ` 独白(${hiddenThoughts})`}
-              </span>
-              <span fg={theme.ink.faint}>{"   "}</span>
-            </>
-          ) : null}
-          <span fg={showDetails ? theme.ink.primary : theme.ink.muted}>d</span>
-          <span fg={showDetails ? theme.accent.gold : theme.ink.muted}>
-            {showDetails
-              ? " 明细"
-              : hiddenDetails > 0
-                ? ` 明细(${hiddenDetails})`
-                : " 明细"}
-          </span>
-        </text>
-      </box>
+      <PaneHeader
+        title={title}
+        focused={focused}
+        right={
+          <text>
+            {hasAnyThought || liveThoughts ? (
+              <>
+                <span
+                  bg={showThoughts ? theme.accentTint.gold : theme.bg.canvas}
+                  fg={showThoughts ? theme.accent.gold : theme.ink.muted}
+                >
+                  {showThoughts ? " t 独白 " : ` t 独白(${hiddenThoughts}) `}
+                </span>
+                <span>{" "}</span>
+              </>
+            ) : null}
+            <span
+              bg={showDetails ? theme.accentTint.gold : theme.bg.canvas}
+              fg={showDetails ? theme.accent.gold : theme.ink.muted}
+            >
+              {showDetails
+                ? " d 明细 "
+                : hiddenDetails > 0
+                  ? ` d 明细(${hiddenDetails}) `
+                  : " d 明细 "}
+            </span>
+          </text>
+        }
+      />
 
       {/* Transcript Stream */}
       <scrollbox
@@ -302,13 +328,14 @@ export function EventFeed({
           paddingLeft: 2,
           paddingRight: 2,
           paddingTop: 1,
+          paddingBottom: 1,
           viewportOptions: {
-            backgroundColor: theme.bg.canvas,
+            backgroundColor: theme.bg.panel,
           },
           scrollbarOptions: {
             trackOptions: {
               foregroundColor: focused ? theme.border.focus : theme.border.strong,
-              backgroundColor: theme.bg.panel,
+              backgroundColor: theme.bg.canvas,
             },
           },
         }}
@@ -322,15 +349,17 @@ export function EventFeed({
               <box
                 key={`live-${entry.seat}`}
                 flexDirection="column"
-                maxWidth={READABLE_MAX_WIDTH}
+                maxWidth={READABLE_MAX_WIDTH - 2}
+                marginLeft={2}
                 marginBottom={1}
                 paddingLeft={2}
-                paddingRight={1}
-                border={["left"]}
-                borderColor={theme.accent.slateBlue}
+                paddingRight={2}
+                backgroundColor={theme.bg.nightTint}
               >
-                <text fg={theme.accent.slateBlue}>
-                  {`${entry.seat}号 思考中 ${GLYPH.thinking}`}
+                <text>
+                  <span bg={theme.accentTint.slateBlue} fg={theme.accent.slateBlue}>
+                    <strong>{` ${GLYPH.thinking} ${entry.seat}号 思考中 `}</strong>
+                  </span>
                 </text>
                 <text fg={theme.ink.secondary}>
                   <em>{entry.text}</em>

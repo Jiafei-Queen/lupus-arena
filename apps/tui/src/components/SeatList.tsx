@@ -1,6 +1,7 @@
 import type { GodSeatInfo, PublicSeatInfo, SeatId } from "@lupus/protocol";
 import { ROLE_LABELS } from "../format.ts";
 import { GLYPH, useTheme } from "../theme.ts";
+import { PaneHeader } from "./ui.tsx";
 
 interface SeatListProps {
   seats: Array<PublicSeatInfo | GodSeatInfo>;
@@ -18,7 +19,7 @@ function isGodSeat(seat: PublicSeatInfo | GodSeatInfo): seat is GodSeatInfo {
   return "role" in seat;
 }
 
-const MAX_LABEL_LEN = 24;
+const MAX_LABEL_LEN = 26;
 
 export function SeatList({
   seats,
@@ -38,40 +39,30 @@ export function SeatList({
   return (
     <box
       width="100%"
-      height="52%"
+      height="50%"
       flexShrink={0}
       flexDirection="column"
       backgroundColor={theme.bg.panel}
       onMouseDown={onFocus}
     >
-      {/* Pane Subheader */}
-      <box
-        flexShrink={0}
-        height={2}
-        border={["bottom"]}
-        borderColor={theme.border.subtle}
-        paddingLeft={1}
-        paddingRight={1}
-        flexDirection="row"
-        justifyContent="space-between"
-        alignItems="center"
-      >
-        <text>
-          <span fg={focused ? theme.border.focus : theme.ink.faint}>
-            {focused ? `${GLYPH.bar} ` : "  "}
-          </span>
-          <span fg={focused ? theme.ink.primary : theme.ink.secondary}>
-            <strong>座位</strong>
-          </span>
-        </text>
-        <text fg={theme.ink.muted}>{`${aliveCount}/${seats.length} 存活`}</text>
-      </box>
+      <PaneHeader
+        title="座位"
+        focused={focused}
+        right={
+          <text>
+            <span bg={theme.bg.canvas} fg={theme.ink.secondary}>
+              {` ${aliveCount}/${seats.length} 存活 `}
+            </span>
+          </text>
+        }
+      />
 
       <scrollbox
         focused={false}
         style={{
           flexGrow: 1,
           paddingTop: 1,
+          paddingBottom: 1,
           viewportOptions: {
             backgroundColor: theme.bg.panel,
           },
@@ -90,15 +81,19 @@ export function SeatList({
 
           let roleTag = "";
           let roleColor: string = theme.ink.muted;
+          let roleBg: string = theme.bg.surface;
           if (isGodSeat(seat)) {
             roleTag = ROLE_LABELS[seat.role];
             roleColor = theme.roles[seat.role];
+            roleBg = theme.roleTint[seat.role];
           } else if (isHuman && humanRole) {
             roleTag = ROLE_LABELS[humanRole];
             roleColor = theme.roles[humanRole];
+            roleBg = theme.roleTint[humanRole];
           } else if (teammateSet.has(seat.seat)) {
             roleTag = "狼队友";
             roleColor = theme.roles.werewolf;
+            roleBg = theme.roleTint.werewolf;
           }
 
           const statusIcon = seat.alive ? GLYPH.alive : GLYPH.dead;
@@ -108,12 +103,17 @@ export function SeatList({
               ? `${seat.name.slice(0, MAX_LABEL_LEN - 1)}…`
               : seat.name;
 
+          const barColor = isSelected
+            ? focused
+              ? theme.border.focus
+              : theme.ink.muted
+            : theme.bg.panel;
+
           return (
             <box
               key={seat.seat}
               flexDirection="column"
               flexShrink={0}
-              paddingLeft={1}
               paddingRight={1}
               backgroundColor={isSelected ? theme.bg.elevated : undefined}
               onMouseDown={() => {
@@ -122,30 +122,43 @@ export function SeatList({
               }}
             >
               <text>
-                <span fg={isSelected ? theme.border.focus : theme.bg.panel}>
-                  {isSelected ? GLYPH.bar : " "}
-                </span>
+                <span fg={barColor}>{isSelected ? GLYPH.bar : " "}</span>
                 <span fg={statusColor}>{` ${statusIcon} `}</span>
                 <span fg={seat.alive ? theme.ink.primary : theme.ink.muted}>
                   <strong>{`${seat.seat}号`}</strong>
                 </span>
-                {isHuman ? <span fg={theme.accent.gold}> 你</span> : null}
+                {isHuman ? (
+                  <>
+                    <span>{" "}</span>
+                    <span bg={theme.accentTint.gold} fg={theme.accent.gold}>
+                      <strong>{" 你 "}</strong>
+                    </span>
+                  </>
+                ) : null}
+                <span>{" "}</span>
                 {roleTag ? (
-                  <span fg={seat.alive ? roleColor : theme.ink.muted}>
-                    {`  ${roleTag}`}
-                  </span>
+                  seat.alive ? (
+                    <span bg={roleBg} fg={roleColor}>
+                      {` ${roleTag} `}
+                    </span>
+                  ) : (
+                    <span fg={theme.ink.muted}>{` ${roleTag} `}</span>
+                  )
                 ) : (
-                  <span fg={theme.ink.faint}>{"  未知"}</span>
+                  <span fg={theme.ink.faint}>{" 未知 "}</span>
                 )}
                 {isActing ? (
-                  <span fg={theme.accent.slateBlue}>{`  ${GLYPH.thinking}`}</span>
+                  <>
+                    <span>{" "}</span>
+                    <span bg={theme.accentTint.slateBlue} fg={theme.accent.slateBlue}>
+                      {` ${GLYPH.thinking} `}
+                    </span>
+                  </>
                 ) : null}
               </text>
               <text>
-                <span fg={isSelected ? theme.border.focus : theme.bg.panel}>
-                  {isSelected ? GLYPH.bar : " "}
-                </span>
-                <span fg={theme.ink.faint}>{"  "}</span>
+                <span fg={barColor}>{isSelected ? GLYPH.bar : " "}</span>
+                <span fg={theme.ink.faint}>{"   "}</span>
                 <span fg={seat.alive ? theme.ink.secondary : theme.ink.faint}>
                   {displayLabel}
                 </span>
