@@ -8,7 +8,7 @@
     "apps/*"
   ],
   "scripts": {
-    "tui": "bun --filter @lupus/tui dev",
+    "tui": "bun run apps/tui/src/index.tsx",
     "typecheck": "bun --filter '*' typecheck",
     "test": "bun test"
   },

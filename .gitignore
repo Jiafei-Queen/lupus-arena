@@ -21,6 +21,7 @@ replays/
 .env
 .env.*
 !.env.example
+lupus.config.json
 
 # OS & editor files
 .DS_Store
