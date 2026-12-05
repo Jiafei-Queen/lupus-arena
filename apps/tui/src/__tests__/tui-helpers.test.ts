@@ -353,6 +353,34 @@ describe("@lupus/tui helpers & demo bot", () => {
       const loaded = loadTuiSettings(tuiPath);
       expect(loaded.presetId).toBe("9p-standard");
       expect(loaded.mode).toBe("human");
+
+      // Supports persisting god_human ("上帝下凡") and god modes, plus legacy "spectator" alias
+      saveTuiSettings({ mode: "god_human" }, tuiPath);
+      expect(loadTuiSettings(tuiPath).mode).toBe("god_human");
+      saveTuiSettings({ mode: "god" }, tuiPath);
+      expect(loadTuiSettings(tuiPath).mode).toBe("god");
+      writeFileSync(tuiPath, JSON.stringify({ mode: "spectator" }), "utf8");
+      expect(loadTuiSettings(tuiPath).mode).toBe("god");
+      saveTuiSettings(
+        {
+          presetId: "9p-standard",
+          mode: "human",
+          humanSeat: 8,
+          profileId: "custom:deepseek",
+          theme: "tokyo-night",
+          dayNightTheme: "subtle",
+          saveReplay: false,
+          messageWidth: 108,
+          messageAlign: "center",
+          scrollLines: 6,
+          sidebarPosition: "right",
+          sidebarWidth: 42,
+          sidebarSplitPercent: 35,
+          chatInputHeight: 5,
+          feedHeight: 24,
+        },
+        tuiPath,
+      );
       expect(loaded.humanSeat).toBe(8);
       expect(loaded.profileId).toBe("custom:deepseek");
       expect(loaded.theme).toBe("tokyo-night");

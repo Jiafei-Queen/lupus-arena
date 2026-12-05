@@ -238,7 +238,7 @@ describe("@lupus/tui layout math, tabs, alignment, and drag handles", () => {
   test("GameScreen renders sidebar on left or right and persists dragged width, sidebar split, and feed height", async () => {
     const config: GameLaunchConfig = {
       presetId: "6p-standard",
-      mode: "spectator",
+      mode: "god",
       humanSeat: 1,
       humanName: "玩家",
       profileId: "demo",
@@ -648,6 +648,91 @@ describe("@lupus/tui layout math, tabs, alignment, and drag handles", () => {
       expect(frame).toContain("⠙ 运行中");
       expect(frame).toContain("等待 2号（狼人） 进行「白天发言」...");
       expect(frame).toContain("(7s)");
+    } finally {
+      await setup.dispose();
+    }
+  });
+
+  test("Lobby renders 上帝下凡 mode with seat selector and cycles modes cleanly", async () => {
+    const patches: Array<Partial<TuiSettings>> = [];
+    const setup = await testRender(
+      <ThemeProvider themeId="lupus" onChangeTheme={() => {}}>
+        <Lobby
+          profiles={SAMPLE_PROFILES}
+          settings={{
+            ...DEFAULT_TUI_SETTINGS,
+            mode: "god_human",
+            humanSeat: 3,
+          }}
+          onUpdateSettings={(patch) => patches.push(patch)}
+          onStartGame={() => {}}
+          onOpenReplay={() => {}}
+          onQuit={() => {}}
+        />
+      </ThemeProvider>,
+      { width: 100, height: 30 },
+    );
+    try {
+      await setup.renderOnce();
+      const frame = setup.captureCharFrame();
+      expect(frame).toContain("上帝下凡（全知参战）");
+      expect(frame).toContain("下凡");
+      expect(frame).toContain("玩家座位");
+      expect(frame).toContain("3 号位");
+
+      // Move to mode row (down once from preset) and cycle right -> god
+      await act(async () => {
+        setup.mockInput.pressArrow("down");
+      });
+      await act(async () => {
+        setup.mockInput.pressArrow("right");
+      });
+      expect(patches[patches.length - 1]).toEqual({ mode: "god" });
+    } finally {
+      await setup.dispose();
+    }
+  });
+
+  test("GameScreen in god_human mode reveals all roles while keeping human player controls", async () => {
+    const config: GameLaunchConfig = {
+      presetId: "6p-standard",
+      mode: "god_human",
+      humanSeat: 1,
+      humanName: "玩家",
+      profileId: "demo",
+      saveReplay: false,
+      seed: 42,
+    };
+
+    const setup = await testRender(
+      <ThemeProvider themeId="lupus" onChangeTheme={() => {}}>
+        <GameScreen
+          config={config}
+          profile={SAMPLE_PROFILES[0]!}
+          messageWidth={76}
+          messageAlign="left"
+          scrollLines={3}
+          sidebarPosition="left"
+          sidebarWidth={34}
+          sidebarSplitPercent={50}
+          chatInputHeight={2}
+          feedHeight={0}
+          onExitToLobby={() => {}}
+        />
+      </ThemeProvider>,
+      { width: 120, height: 32 },
+    );
+    try {
+      await setup.renderOnce();
+      const frame = setup.captureCharFrame();
+      expect(frame).toContain("上帝下凡 1号");
+      expect(frame).toContain("上帝下凡");
+      expect(frame).toContain("你");
+      expect(frame).toContain("狼人");
+      expect(frame).toContain("预言家");
+      expect(frame).toContain("女巫");
+      expect(frame).toContain("村民");
+      expect(frame).not.toContain("未知");
     } finally {
       await setup.dispose();
     }

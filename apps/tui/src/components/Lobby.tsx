@@ -3,6 +3,7 @@ import type { PresetId } from "@lupus/protocol";
 import { useKeyboard } from "@opentui/react";
 import { useState, type ReactNode } from "react";
 import {
+  isHumanMode,
   listReplayFiles,
   MAX_CHAT_INPUT_HEIGHT,
   MAX_FEED_HEIGHT,
@@ -20,6 +21,7 @@ import {
   SIDEBAR_SPLIT_STEP,
   SIDEBAR_WIDTH_STEP,
   type GameLaunchConfig,
+  type GameMode,
   type LineupProfile,
   type MessageAlign,
   type SidebarPosition,
@@ -49,6 +51,17 @@ interface LobbyProps {
 }
 
 const PRESET_IDS: PresetId[] = ["6p-standard", "9p-standard"];
+const GAME_MODES: GameMode[] = ["god", "human", "god_human"];
+const GAME_MODE_LABELS: Record<GameMode, string> = {
+  god: "上帝模式（纯 AI 观战）",
+  human: "人类模式（沉浸参战）",
+  god_human: "上帝下凡（全知参战）",
+};
+const GAME_MODE_BADGES: Record<GameMode, string> = {
+  god: " 观战 ",
+  human: " 参战 ",
+  god_human: " 下凡 ",
+};
 const MESSAGE_ALIGNS: MessageAlign[] = ["left", "center", "right"];
 const MESSAGE_ALIGN_LABELS: Record<MessageAlign, string> = {
   left: "靠左",
@@ -127,7 +140,7 @@ export function Lobby({
   const gameRows: MenuRow[] = [
     "preset",
     "mode",
-    ...(mode === "human" ? (["humanSeat"] as const) : []),
+    ...(isHumanMode(mode) ? (["humanSeat"] as const) : []),
     "profile",
     "saveReplay",
   ];
@@ -185,9 +198,12 @@ export function Lobby({
         });
         break;
       }
-      case "mode":
-        onUpdateSettings({ mode: mode === "spectator" ? "human" : "spectator" });
+      case "mode": {
+        const idx = GAME_MODES.indexOf(mode);
+        const next = GAME_MODES[(idx + dir + GAME_MODES.length) % GAME_MODES.length]!;
+        onUpdateSettings({ mode: next });
         break;
+      }
       case "humanSeat":
         onUpdateSettings({
           humanSeat: ((clampedHumanSeat - 1 + dir + seatCount) % seatCount) + 1,
@@ -480,7 +496,7 @@ export function Lobby({
               </box>
             </box>
             <text fg={theme.ink.muted}>
-              {"全量上下文对话  ·  单工具行动约束  ·  纯 AI 观战与玩家下场"}
+              {"全量上下文对话  ·  单工具行动约束  ·  上帝模式 / 人类模式 / 上帝下凡"}
             </text>
           </box>
 
@@ -562,27 +578,29 @@ export function Lobby({
                   {renderRow(
                     "mode",
                     "游玩模式",
-                    mode === "spectator"
-                      ? "纯 AI 观战（上帝视角）"
-                      : "玩家下场（沉浸视角）",
+                    GAME_MODE_LABELS[mode],
                     <text>
                       <span
                         bg={
-                          mode === "spectator"
+                          mode === "god"
                             ? theme.accentTint.slateBlue
-                            : theme.accentTint.sage
+                            : mode === "god_human"
+                              ? theme.accentTint.gold
+                              : theme.accentTint.sage
                         }
                         fg={
-                          mode === "spectator"
+                          mode === "god"
                             ? theme.accent.slateBlue
-                            : theme.accent.sage
+                            : mode === "god_human"
+                              ? theme.accent.gold
+                              : theme.accent.sage
                         }
                       >
-                        {mode === "spectator" ? " 观战 " : " 参战 "}
+                        {GAME_MODE_BADGES[mode]}
                       </span>
                     </text>,
                   )}
-                  {mode === "human"
+                  {isHumanMode(mode)
                     ? renderRow(
                         "humanSeat",
                         "玩家座位",

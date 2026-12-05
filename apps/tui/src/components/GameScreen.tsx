@@ -27,6 +27,7 @@ import {
   DEFAULT_SIDEBAR_SPLIT_PERCENT,
   DEFAULT_SIDEBAR_WIDTH,
   getReplayDir,
+  isHumanMode,
   MIN_FEED_HEIGHT,
   type GameLaunchConfig,
   type LineupProfile,
@@ -136,6 +137,8 @@ export function GameScreen({
   const chatDragStartRef = useRef(chatInputHeight);
   const feedDragStartRef = useRef(20);
 
+  const isHumanPlayer = isHumanMode(config.mode);
+
   const [godView, setGodView] = useState<GodView | null>(null);
   const [playerView, setPlayerView] = useState<PlayerView | null>(null);
   const [pendingStep, setPendingStep] = useState<PendingStep | null>(null);
@@ -144,7 +147,7 @@ export function GameScreen({
   const [liveThoughts, setLiveThoughts] = useState<Record<number, string>>({});
   const [humanPrompt, setHumanPrompt] = useState<HumanPromptRequest | null>(null);
   const [selectedSeat, setSelectedSeat] = useState<SeatId>(
-    config.mode === "human" ? config.humanSeat : 1,
+    isHumanPlayer ? config.humanSeat : 1,
   );
   const [focusPane, setFocusPane] = useState<FocusPane>("feed");
   const [paused, setPaused] = useState(false);
@@ -179,7 +182,7 @@ export function GameScreen({
     const models = initialProfile.models ?? [];
 
     for (let seat = 1; seat <= preset.roles.length; seat++) {
-      if (config.mode === "human" && seat === config.humanSeat) {
+      if (isHumanMode(config.mode) && seat === config.humanSeat) {
         controllers.push(
           new HumanPlayerController({
             seat,
@@ -244,7 +247,7 @@ export function GameScreen({
 
     const syncViews = () => {
       setGodView(runner.getGodView());
-      if (config.mode === "human") {
+      if (isHumanMode(config.mode)) {
         setPlayerView(runner.getPlayerView(config.humanSeat));
       }
     };
@@ -273,7 +276,7 @@ export function GameScreen({
             for (const s of seats) next[s] = "";
             return next;
           });
-          if (config.mode === "spectator" && rtEvent.pending.actions.length === 1) {
+          if (config.mode === "god" && rtEvent.pending.actions.length === 1) {
             setSelectedSeat(rtEvent.pending.actions[0]!.seat);
           }
           break;
@@ -386,7 +389,8 @@ export function GameScreen({
     () => new Set(connectionWarnings.map((w) => w.seat)),
     [connectionWarnings],
   );
-  const useGodPerspective = config.mode === "spectator" || isGameOver;
+  const useGodPerspective =
+    config.mode === "god" || config.mode === "god_human" || isGameOver;
   const seatCount = godView?.seats.length ?? PRESETS[config.presetId].roles.length;
 
   useKeyboard((key) => {
@@ -618,7 +622,7 @@ export function GameScreen({
         awaitingSeats={visibleAwaitingSeats}
         warningSeats={warningSeats}
         spinnerFrame={isActivelyRunning ? spinnerFrame : undefined}
-        humanSeat={config.mode === "human" ? config.humanSeat : undefined}
+        humanSeat={isHumanPlayer ? config.humanSeat : undefined}
         humanRole={playerView?.self.role}
         wolfTeammates={playerView?.self.wolfTeammates}
         height={seatHeight}
@@ -701,7 +705,7 @@ export function GameScreen({
       <EventFeed
         events={displayEvents}
         seats={displaySeats}
-        humanSeat={config.mode === "human" ? config.humanSeat : undefined}
+        humanSeat={isHumanPlayer ? config.humanSeat : undefined}
         humanRole={playerView?.self.role}
         wolfTeammates={playerView?.self.wolfTeammates}
         liveThoughts={useGodPerspective ? liveThoughts : undefined}
@@ -715,7 +719,13 @@ export function GameScreen({
           !humanPrompt && effectiveFeedHeight > 0 ? effectiveFeedHeight : undefined
         }
         focused={focusPane === "feed"}
-        title={useGodPerspective ? "上帝视角" : "对局记录"}
+        title={
+          config.mode === "god_human" && !isGameOver
+            ? "上帝下凡"
+            : useGodPerspective
+              ? "上帝视角"
+              : "对局记录"
+        }
         onFocus={() => setFocusPane("feed")}
       />
 
@@ -930,12 +940,20 @@ export function GameScreen({
               <span>{"  "}</span>
             </>
           ) : null}
-          <span fg={theme.ink.secondary}>
-            {config.mode === "spectator"
-              ? "上帝观战"
-              : isGameOver
-                ? `玩家 ${config.humanSeat}号（复盘）`
-                : `玩家 ${config.humanSeat}号`}
+          <span
+            fg={
+              config.mode === "god_human" ? theme.accent.gold : theme.ink.secondary
+            }
+          >
+            {config.mode === "god"
+              ? "上帝模式"
+              : config.mode === "god_human"
+                ? isGameOver
+                  ? `上帝下凡 ${config.humanSeat}号（复盘）`
+                  : `上帝下凡 ${config.humanSeat}号`
+                : isGameOver
+                  ? `人类模式 ${config.humanSeat}号（复盘）`
+                  : `人类模式 ${config.humanSeat}号`}
           </span>
           <span>{"  "}</span>
           <span bg={statusBg} fg={statusColor}>

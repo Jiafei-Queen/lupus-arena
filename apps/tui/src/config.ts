@@ -70,9 +70,19 @@ export interface LineupProfile {
   models?: SeatModelSpec[];
 }
 
+export type GameMode = "god" | "human" | "god_human";
+
+export function isGameMode(value: unknown): value is GameMode {
+  return value === "god" || value === "human" || value === "god_human";
+}
+
+export function isHumanMode(mode: GameMode): boolean {
+  return mode === "human" || mode === "god_human";
+}
+
 export interface GameLaunchConfig {
   presetId: PresetId;
-  mode: "spectator" | "human";
+  mode: GameMode;
   humanSeat: SeatId;
   humanName: string;
   profileId: string;
@@ -82,7 +92,7 @@ export interface GameLaunchConfig {
 
 export interface TuiSettings {
   presetId: PresetId;
-  mode: "spectator" | "human";
+  mode: GameMode;
   humanSeat: SeatId;
   humanName: string;
   profileId: string;
@@ -101,7 +111,7 @@ export interface TuiSettings {
 
 export const DEFAULT_TUI_SETTINGS: TuiSettings = {
   presetId: "6p-standard",
-  mode: "spectator",
+  mode: "god",
   humanSeat: 1,
   humanName: "玩家",
   profileId: "demo",
@@ -318,9 +328,10 @@ export function parseTuiSettingsObject(
     ? raw.presetId
     : DEFAULT_TUI_SETTINGS.presetId;
   const seatCount = PRESETS[presetId].roles.length;
-  const mode: "spectator" | "human" =
-    raw?.mode === "human" || raw?.mode === "spectator"
-      ? raw.mode
+  const mode: GameMode = isGameMode(raw?.mode)
+    ? raw.mode
+    : raw?.mode === "spectator"
+      ? "god"
       : DEFAULT_TUI_SETTINGS.mode;
   const humanSeat = clampInt(
     raw?.humanSeat,
@@ -458,7 +469,7 @@ export function saveTuiSettings(
     if (settings.presetId !== undefined && isPresetId(settings.presetId)) {
       merged.presetId = settings.presetId;
     }
-    if (settings.mode === "spectator" || settings.mode === "human") {
+    if (isGameMode(settings.mode)) {
       merged.mode = settings.mode;
     }
     if (settings.humanSeat !== undefined) {

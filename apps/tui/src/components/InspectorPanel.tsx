@@ -272,6 +272,14 @@ export function InspectorPanel({
         >
           <text fg={theme.ink.primary}>
             <strong>{godSeat.name}</strong>
+            {playerSelf && godSeat.seat === playerSelf.seat ? (
+              <>
+                <span>{" "}</span>
+                <span bg={theme.accentTint.gold} fg={theme.accent.gold}>
+                  <strong>{" 你 "}</strong>
+                </span>
+              </>
+            ) : null}
           </text>
           <text>
             <span
@@ -293,6 +301,42 @@ export function InspectorPanel({
               }`}
             </span>
           </text>
+          {playerSelf &&
+          godSeat.seat === playerSelf.seat &&
+          playerSelf.witchPotions ? (
+            <text>
+              <span fg={theme.ink.muted}>药水  </span>
+              <span
+                bg={
+                  playerSelf.witchPotions.antidote
+                    ? theme.accentTint.sage
+                    : theme.bg.panel
+                }
+                fg={
+                  playerSelf.witchPotions.antidote
+                    ? theme.accent.sage
+                    : theme.ink.faint
+                }
+              >
+                {` 解药${playerSelf.witchPotions.antidote ? GLYPH.alive : GLYPH.dead} `}
+              </span>
+              <span>{" "}</span>
+              <span
+                bg={
+                  playerSelf.witchPotions.poison
+                    ? theme.accentTint.plum
+                    : theme.bg.panel
+                }
+                fg={
+                  playerSelf.witchPotions.poison
+                    ? theme.accent.plum
+                    : theme.ink.faint
+                }
+              >
+                {` 毒药${playerSelf.witchPotions.poison ? GLYPH.alive : GLYPH.dead} `}
+              </span>
+            </text>
+          ) : null}
         </box>
       ) : null}
 
