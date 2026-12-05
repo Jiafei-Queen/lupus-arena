@@ -24,6 +24,7 @@ export interface SeatModelSpec {
   label: string;
   modelConfig: AgentModelConfig;
   persona?: string;
+  maxRetries?: number;
 }
 
 export interface LineupProfile {
@@ -94,6 +95,8 @@ interface RequestParamsConfig {
   extra_body?: Record<string, unknown>;
   body?: Record<string, unknown>;
   providerOptions?: ProviderOptionsMap;
+  maxRetries?: number;
+  max_retries?: number;
 }
 
 interface CustomModelEntry extends RequestParamsConfig {
@@ -474,6 +477,33 @@ const DEFAULT_ENV_MODELS: Array<{
   },
 ];
 
+function parseOptionalNonNegInt(val: unknown): number | undefined {
+  if (typeof val === "number" && Number.isFinite(val) && val >= 0) {
+    return Math.round(val);
+  }
+  if (typeof val === "string" && val.trim()) {
+    const n = Number(val);
+    if (Number.isFinite(n) && n >= 0) return Math.round(n);
+  }
+  return undefined;
+}
+
+function resolveMaxRetries(
+  ...layers: Array<RequestParamsConfig | undefined>
+): number | undefined {
+  let resolved = parseOptionalNonNegInt(process.env.LUPUS_MAX_RETRIES);
+  for (const layer of layers) {
+    if (!layer) continue;
+    const candidate = parseOptionalNonNegInt(
+      layer.maxRetries ?? layer.max_retries,
+    );
+    if (candidate !== undefined) {
+      resolved = candidate;
+    }
+  }
+  return resolved;
+}
+
 function loadCustomConfigProfiles(profilesPath?: string): LineupProfile[] {
   const candidates = profilesPath
     ? [profilesPath]
@@ -496,6 +526,7 @@ function loadCustomConfigProfiles(profilesPath?: string): LineupProfile[] {
           models: p.models.map((m) => ({
             label: m.label ?? m.modelId,
             persona: m.persona,
+            maxRetries: resolveMaxRetries(raw.defaults, p, m),
             modelConfig: {
               ...mergeRequestParams(envDefaults, raw.defaults, p, m),
               provider: m.provider,
@@ -526,6 +557,7 @@ export function discoverLineupProfiles(profilesPath?: string): LineupProfile[] {
   profiles.push(...loadCustomConfigProfiles(profilesPath));
 
   const envDefaults = getEnvRequestDefaults();
+  const envMaxRetries = resolveMaxRetries();
 
   // Custom OpenAI-compatible env
   if (process.env.LUPUS_BASE_URL && process.env.LUPUS_MODEL) {
@@ -537,6 +569,7 @@ export function discoverLineupProfiles(profilesPath?: string): LineupProfile[] {
       models: [
         {
           label: process.env.LUPUS_MODEL,
+          maxRetries: envMaxRetries,
           modelConfig: {
             ...envDefaults,
             provider: "openai-compatible",
@@ -556,6 +589,7 @@ export function discoverLineupProfiles(profilesPath?: string): LineupProfile[] {
       const baseSpec = item.buildSpec();
       const specWithDefaults: SeatModelSpec = {
         ...baseSpec,
+        maxRetries: baseSpec.maxRetries ?? envMaxRetries,
         modelConfig: {
           ...envDefaults,
           ...baseSpec.modelConfig,

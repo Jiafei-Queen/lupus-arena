@@ -1,4 +1,9 @@
 import {
+  AIConnectionError,
+  type ConnectionRecoveredEvent,
+  type ConnectionWarningEvent,
+} from "@lupus/ai";
+import {
   appendAuditEvent,
   createGame,
   getFallbackAction,
@@ -58,7 +63,10 @@ export type RuntimeEvent =
   | { type: "game_event"; event: GameEvent }
   | { type: "thought_delta"; seat: SeatId; delta: string }
   | { type: "awaiting_action"; pending: PendingStep }
-  | { type: "state_updated"; day: number; phase: Phase; winner?: Camp };
+  | { type: "state_updated"; day: number; phase: Phase; winner?: Camp }
+  | { type: "connection_warning"; warning: ConnectionWarningEvent }
+  | { type: "connection_ok"; info: ConnectionRecoveredEvent }
+  | { type: "game_stopped"; reason: string; seat?: SeatId; code?: string };
 
 export type RuntimeListener = (event: RuntimeEvent) => void;
 
@@ -82,6 +90,9 @@ export class GameRunner {
   private storeInitialized = false;
   private paused = false;
   private pauseResolvers: Array<() => void> = [];
+  private stopped = false;
+  private stopReasonMessage: string | null = null;
+  private auditWriteChain: Promise<void> = Promise.resolve();
 
   constructor(options: GameRunnerOptions) {
     const sorted = [...options.controllers].sort((a, b) => a.seat - b.seat);
@@ -109,6 +120,14 @@ export class GameRunner {
 
   get isFinished(): boolean {
     return this.state.phase === "GameOver";
+  }
+
+  get isStopped(): boolean {
+    return this.stopped;
+  }
+
+  get stopReason(): string | null {
+    return this.stopReasonMessage;
   }
 
   get isPaused(): boolean {
@@ -209,16 +228,21 @@ export class GameRunner {
       detail?: unknown;
     },
   ): Promise<void> {
-    const res = appendAuditEvent(this.state, { seat, ...audit });
-    this.state = res.state;
-    await this.store.append([res.event]);
-    this.broadcast({ type: "game_event", event: res.event });
+    const op = this.auditWriteChain.then(async () => {
+      const res = appendAuditEvent(this.state, { seat, ...audit });
+      this.state = res.state;
+      await this.store.append([res.event]);
+      this.broadcast({ type: "game_event", event: res.event });
+    });
+    this.auditWriteChain = op.catch(() => {});
+    await op;
   }
 
   private async collectDecision(
     seat: SeatId,
     snapshotState: GodState,
     abortSignal?: AbortSignal,
+    externalAbortSignal?: AbortSignal,
   ): Promise<{ seat: SeatId; decision: PlayerDecision }> {
     const controller = this.controllers.get(seat);
     if (!controller) {
@@ -237,28 +261,47 @@ export class GameRunner {
       validate: (action) => validateAction(snapshotState, seat, action),
       fallback: () => getFallbackAction(snapshotState, seat),
       onThoughtDelta: (delta) => {
-        this.broadcast({ type: "thought_delta", seat, delta });
+        if (!abortSignal?.aborted) {
+          this.broadcast({ type: "thought_delta", seat, delta });
+        }
       },
       onAudit: (audit) => {
         pendingAudits.push(audit);
       },
+      onConnectionWarning: (warning) => {
+        if (!abortSignal?.aborted) {
+          this.broadcast({ type: "connection_warning", warning });
+        }
+      },
+      onConnectionRecovered: (info) => {
+        if (!abortSignal?.aborted) {
+          this.broadcast({ type: "connection_ok", info });
+        }
+      },
       abortSignal,
     };
 
-    const decision = await controller.decide(view, ctx);
-
-    for (const audit of pendingAudits) {
-      await this.recordAudit(seat, audit);
+    try {
+      const decision = await controller.decide(view, ctx);
+      return { seat, decision };
+    } finally {
+      if (!externalAbortSignal?.aborted) {
+        for (const audit of pendingAudits) {
+          await this.recordAudit(seat, audit);
+        }
+      }
     }
-
-    return { seat, decision };
   }
 
   /**
    * Executes one FSM step (either a single sequential turn or a concurrent batch).
-   * Returns true if a step was executed, false if the game is already over.
+   * Returns true if a step was executed, false if the game is already over or stopped.
    */
   async stepOnce(abortSignal?: AbortSignal): Promise<boolean> {
+    if (this.stopped) {
+      return false;
+    }
+
     await this.ensureStoreInitialized();
     await this.waitIfPaused(abortSignal);
 
@@ -270,20 +313,82 @@ export class GameRunner {
     this.broadcast({ type: "awaiting_action", pending });
 
     const snapshot = this.state;
-    const collected: Array<{ seat: SeatId; decision: PlayerDecision }> =
-      pending.mode === "concurrent"
-        ? await Promise.all(
-            pending.actions.map((a) =>
-              this.collectDecision(a.seat, snapshot, abortSignal),
-            ),
-          )
-        : [
+    const stepAbort = new AbortController();
+    const onExternalAbort = () => stepAbort.abort();
+    if (abortSignal?.aborted) {
+      stepAbort.abort();
+    } else {
+      abortSignal?.addEventListener("abort", onExternalAbort, { once: true });
+    }
+
+    let firstFatalError: unknown = null;
+    let collected: Array<{ seat: SeatId; decision: PlayerDecision }>;
+    try {
+      if (pending.mode === "concurrent") {
+        const results = await Promise.allSettled(
+          pending.actions.map(async (a) => {
+            try {
+              return await this.collectDecision(
+                a.seat,
+                snapshot,
+                stepAbort.signal,
+                abortSignal,
+              );
+            } catch (err) {
+              if (firstFatalError === null && !abortSignal?.aborted) {
+                firstFatalError = err;
+                stepAbort.abort();
+              }
+              throw err;
+            }
+          }),
+        );
+
+        if (abortSignal?.aborted) {
+          throw new Error("Aborted");
+        }
+        if (firstFatalError !== null) {
+          throw firstFatalError;
+        }
+        collected = results.map((r) => {
+          if (r.status === "rejected") throw r.reason;
+          return r.value;
+        });
+      } else {
+        try {
+          collected = [
             await this.collectDecision(
               pending.actions[0]!.seat,
               snapshot,
+              stepAbort.signal,
               abortSignal,
             ),
           ];
+        } catch (err) {
+          if (!abortSignal?.aborted) {
+            firstFatalError = err;
+          }
+          throw err;
+        }
+      }
+    } catch (err) {
+      if (!abortSignal?.aborted) {
+        const fatal = firstFatalError ?? err;
+        const reason = fatal instanceof Error ? fatal.message : String(fatal);
+        this.stopped = true;
+        this.stopReasonMessage = reason;
+        this.broadcast({
+          type: "game_stopped",
+          reason,
+          seat: fatal instanceof AIConnectionError ? fatal.seat : undefined,
+          code: fatal instanceof AIConnectionError ? fatal.code : undefined,
+        });
+        throw fatal;
+      }
+      throw err;
+    } finally {
+      abortSignal?.removeEventListener("abort", onExternalAbort);
+    }
 
     // Apply in deterministic seat order
     collected.sort((a, b) => a.seat - b.seat);
@@ -366,7 +471,7 @@ export class GameRunner {
     const maxSteps = options?.maxSteps ?? 500;
     let count = 0;
 
-    while (!this.isFinished && count < maxSteps) {
+    while (!this.isFinished && !this.isStopped && count < maxSteps) {
       if (options?.abortSignal?.aborted) {
         throw new Error("GameRunner aborted");
       }

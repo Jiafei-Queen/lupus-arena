@@ -17,7 +17,12 @@ import {
   saveTuiSettings,
 } from "../config.ts";
 import { createDemoBotController } from "../demo-bot.ts";
-import { extractSeatThoughts, formatEvent } from "../format.ts";
+import {
+  appendConnectionWarning,
+  clearConnectionWarningsForSeat,
+  extractSeatThoughts,
+  formatEvent,
+} from "../format.ts";
 import {
   buildSystemTheme,
   nextThemeId,
@@ -279,5 +284,70 @@ describe("@lupus/tui helpers & demo bot", () => {
 
     const minAccel = createFixedScrollAccel(0);
     expect(minAccel.tick()).toBe(1);
+  });
+
+  test("tracks live connection warnings, clears them on seat recovery, and keeps transient AI_CALL_ERROR out of default feed", () => {
+    let list = appendConnectionWarning([], {
+      seat: 4,
+      model: "openai-compatible/deepseek",
+      attempt: 1,
+      maxAttempts: 3,
+      maxRetries: 2,
+      willRetry: true,
+      error: "HTTP 503 Service Unavailable",
+      timestamp: "2026-01-01T12:34:56.000Z",
+    });
+    list = appendConnectionWarning(list, {
+      seat: 6,
+      model: "openai-compatible/deepseek",
+      attempt: 1,
+      maxAttempts: 3,
+      maxRetries: 2,
+      willRetry: true,
+      error: "ECONNRESET",
+      timestamp: "2026-01-01T12:34:57.000Z",
+    });
+    expect(list.length).toBe(2);
+
+    // Seat 4 recovers -> only seat 6 warning remains
+    list = clearConnectionWarningsForSeat(list, 4);
+    expect(list.length).toBe(1);
+    expect(list[0]?.seat).toBe(6);
+
+    // Seat 6 recovers -> no warnings displayed
+    list = clearConnectionWarningsForSeat(list, 6);
+    expect(list.length).toBe(0);
+
+    // Transient AI_CALL_ERROR audit (level: warn) is categorized as "detail" (hidden by default once recovered)
+    const transientAudit = formatEvent({
+      seq: 10,
+      day: 1,
+      phase: "Night_WolfChat",
+      timestamp: "2026-01-01T12:34:56.000Z",
+      visibility: { scope: "god" },
+      type: "audit_log",
+      seat: 4,
+      level: "warn",
+      code: "AI_CALL_ERROR",
+      message: "4号第 1/3 次模型调用异常：HTTP 503",
+    });
+    expect(transientAudit?.category).toBe("detail");
+    expect(transientAudit?.tag).toBe("警告");
+
+    // Exhausted AI_CONNECTION_EXHAUSTED audit (level: error) is categorized as "error" (always visible)
+    const exhaustedAudit = formatEvent({
+      seq: 11,
+      day: 1,
+      phase: "Night_WolfChat",
+      timestamp: "2026-01-01T12:34:59.000Z",
+      visibility: { scope: "god" },
+      type: "audit_log",
+      seat: 4,
+      level: "error",
+      code: "AI_CONNECTION_EXHAUSTED",
+      message: "4号连接连续失败，已超出最大重试次数",
+    });
+    expect(exhaustedAudit?.category).toBe("error");
+    expect(exhaustedAudit?.tag).toBe("错误");
   });
 });

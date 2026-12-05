@@ -7,6 +7,7 @@ import {
   type SeatId,
 } from "@lupus/protocol";
 import {
+  AIConnectionError,
   AIPlayerController,
   GameRunner,
   HumanPlayerController,
@@ -16,14 +17,20 @@ import {
   type PlayerController,
 } from "@lupus/runtime";
 import { useKeyboard } from "@opentui/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   getReplayDir,
   type GameLaunchConfig,
   type LineupProfile,
 } from "../config.ts";
 import { createDemoBotController } from "../demo-bot.ts";
-import { CAMP_LABELS, PHASE_LABELS } from "../format.ts";
+import {
+  appendConnectionWarning,
+  CAMP_LABELS,
+  clearConnectionWarningsForSeat,
+  PHASE_LABELS,
+  type ConnectionWarningLogItem,
+} from "../format.ts";
 import { GLYPH, THICK_RAIL_CHARS, useTheme } from "../theme.ts";
 import { EventFeed } from "./EventFeed.tsx";
 import { HumanActionBar } from "./HumanActionBar.tsx";
@@ -64,10 +71,23 @@ export function GameScreen({
   const [paused, setPaused] = useState(false);
   const [showThoughts, setShowThoughts] = useState(true);
   const [showDetails, setShowDetails] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [connectionWarnings, setConnectionWarnings] = useState<
+    ConnectionWarningLogItem[]
+  >([]);
+  const [stoppedState, setStoppedState] = useState<{
+    reason: string;
+    isConnectionStop: boolean;
+  } | null>(null);
   const [replayPath, setReplayPath] = useState<string | null>(null);
 
   useEffect(() => {
+    setConnectionWarnings([]);
+    setStoppedState(null);
+    setPaused(false);
+    setAwaitingSeats(new Set());
+    setLiveThoughts({});
+    setHumanPrompt(null);
+
     const preset = PRESETS[config.presetId];
     const abortController = new AbortController();
     abortRef.current = abortController;
@@ -108,6 +128,7 @@ export function GameScreen({
             label: spec.label,
             modelConfig: spec.modelConfig,
             persona: spec.persona,
+            maxRetries: spec.maxRetries,
           }),
         );
       } else {
@@ -144,6 +165,16 @@ export function GameScreen({
       }
     };
 
+    const handleStopped = (reason: string, isConnectionStop: boolean) => {
+      setStoppedState({ reason, isConnectionStop });
+      setConnectionWarnings([]);
+      setAwaitingSeats(new Set());
+      setHumanPrompt(null);
+      setLiveThoughts({});
+      setPaused(false);
+      syncViews();
+    };
+
     syncViews();
 
     const unsubscribe = runner.subscribe((rtEvent) => {
@@ -167,6 +198,31 @@ export function GameScreen({
             ...prev,
             [rtEvent.seat]: (prev[rtEvent.seat] ?? "") + rtEvent.delta,
           }));
+          break;
+        }
+        case "connection_warning": {
+          setConnectionWarnings((prev) =>
+            appendConnectionWarning(prev, rtEvent.warning),
+          );
+          setLiveThoughts((prev) => {
+            if (!(rtEvent.warning.seat in prev)) return prev;
+            const next = { ...prev };
+            next[rtEvent.warning.seat] = "";
+            return next;
+          });
+          break;
+        }
+        case "connection_ok": {
+          setConnectionWarnings((prev) =>
+            clearConnectionWarningsForSeat(prev, rtEvent.info.seat),
+          );
+          break;
+        }
+        case "game_stopped": {
+          handleStopped(
+            rtEvent.reason,
+            rtEvent.code === "AI_CONNECTION_EXHAUSTED",
+          );
           break;
         }
         case "game_event": {
@@ -196,7 +252,10 @@ export function GameScreen({
       })
       .catch((err) => {
         if (!abortController.signal.aborted) {
-          setErrorMessage(err instanceof Error ? err.message : String(err));
+          handleStopped(
+            err instanceof Error ? err.message : String(err),
+            err instanceof AIConnectionError,
+          );
         }
       });
 
@@ -208,6 +267,12 @@ export function GameScreen({
   }, [config, profile]);
 
   const isGameOver = godView?.phase === "GameOver";
+  const isStopped = stoppedState !== null;
+  const hasConnectionWarning = !isStopped && connectionWarnings.length > 0;
+  const warningSeats = useMemo(
+    () => new Set(connectionWarnings.map((w) => w.seat)),
+    [connectionWarnings],
+  );
   const useGodPerspective = config.mode === "spectator" || isGameOver;
   const seatCount = godView?.seats.length ?? PRESETS[config.presetId].roles.length;
 
@@ -253,7 +318,7 @@ export function GameScreen({
       return;
     }
 
-    if (key.name === "space" && !humanPrompt && !isGameOver) {
+    if (key.name === "space" && !humanPrompt && !isGameOver && !isStopped) {
       const runner = runnerRef.current;
       if (!runner) return;
       if (runner.isPaused) {
@@ -300,33 +365,51 @@ export function GameScreen({
   const isNightPhase = displayPhase.startsWith("Night");
 
   const winnerIsWolves = godView?.winner === "werewolves";
-  const statusText = isGameOver
-    ? `${GLYPH.diamond} ${godView?.winner ? CAMP_LABELS[godView.winner] : "结束"}胜`
-    : paused
-      ? `${GLYPH.pause} 已暂停`
-      : humanPrompt
-        ? `${GLYPH.target} 等待操作`
-        : `${GLYPH.alive} 进行中`;
+  const statusText = isStopped
+    ? `${GLYPH.warn} 已停止`
+    : isGameOver
+      ? `${GLYPH.diamond} ${godView?.winner ? CAMP_LABELS[godView.winner] : "结束"}胜`
+      : hasConnectionWarning
+        ? `${GLYPH.warn} 连接异常`
+        : paused
+          ? `${GLYPH.pause} 已暂停`
+          : humanPrompt
+            ? `${GLYPH.target} 等待操作`
+            : `${GLYPH.alive} 进行中`;
 
-  const statusColor = isGameOver
-    ? winnerIsWolves
-      ? theme.accent.crimson
-      : theme.accent.sage
-    : paused
-      ? theme.accent.gold
-      : humanPrompt
+  const statusColor = isStopped
+    ? theme.accent.crimson
+    : isGameOver
+      ? winnerIsWolves
+        ? theme.accent.crimson
+        : theme.accent.sage
+      : hasConnectionWarning
         ? theme.accent.amber
-        : theme.accent.sage;
+        : paused
+          ? theme.accent.gold
+          : humanPrompt
+            ? theme.accent.amber
+            : theme.accent.sage;
 
-  const statusBg = isGameOver
-    ? winnerIsWolves
-      ? theme.accentTint.crimson
-      : theme.accentTint.sage
-    : paused
-      ? theme.accentTint.gold
-      : humanPrompt
+  const statusBg = isStopped
+    ? theme.accentTint.crimson
+    : isGameOver
+      ? winnerIsWolves
+        ? theme.accentTint.crimson
+        : theme.accentTint.sage
+      : hasConnectionWarning
         ? theme.accentTint.amber
-        : theme.accentTint.sage;
+        : paused
+          ? theme.accentTint.gold
+          : humanPrompt
+            ? theme.accentTint.amber
+            : theme.accentTint.sage;
+
+  const visibleConnectionWarnings = connectionWarnings.slice(-5);
+  const hiddenWarningCount = Math.max(
+    0,
+    connectionWarnings.length - visibleConnectionWarnings.length,
+  );
 
   const phaseBg = isGameOver
     ? winnerIsWolves
@@ -410,6 +493,7 @@ export function GameScreen({
             seats={displaySeats}
             selectedSeat={selectedSeat}
             awaitingSeats={awaitingSeats}
+            warningSeats={warningSeats}
             humanSeat={config.mode === "human" ? config.humanSeat : undefined}
             humanRole={playerView?.self.role}
             wolfTeammates={playerView?.self.wolfTeammates}
@@ -446,10 +530,53 @@ export function GameScreen({
             onFocus={() => setFocusPane("feed")}
           />
 
-          {/* Floating Error Callout scoped to main column */}
-          {errorMessage ? (
+          {/* Floating Connection Warning Log (visible by default on connection issues, auto-hidden once recovered) */}
+          {hasConnectionWarning ? (
             <box
               flexShrink={0}
+              flexDirection="column"
+              backgroundColor={theme.accentTint.amber}
+              border={["left"]}
+              borderColor={theme.accent.amber}
+              customBorderChars={THICK_RAIL_CHARS}
+              paddingLeft={1}
+              paddingRight={2}
+            >
+              <text>
+                <span bg={theme.accent.amber} fg={theme.ink.inverse}>
+                  <strong>{` ${GLYPH.warn} 连接警告 `}</strong>
+                </span>
+                <span fg={theme.ink.secondary}>
+                  {"  检测到模型连接异常，正在自动重试（连接正常后自动隐藏，超出重试次数将自动停止对局）"}
+                </span>
+              </text>
+              {hiddenWarningCount > 0 ? (
+                <text fg={theme.ink.muted}>
+                  {`… 已省略更早的 ${hiddenWarningCount} 条连接警告`}
+                </text>
+              ) : null}
+              {visibleConnectionWarnings.map((w) => (
+                <text key={w.id}>
+                  <span fg={theme.ink.muted}>{`[${w.time}] `}</span>
+                  <span fg={theme.accent.amber}>
+                    <strong>{`${w.seat}号(${w.model}) `}</strong>
+                  </span>
+                  <span fg={theme.ink.secondary}>
+                    {w.willRetry
+                      ? `第 ${w.attempt}/${w.maxAttempts} 次失败（准备第 ${w.attempt}/${w.maxRetries} 次重试）：`
+                      : `第 ${w.attempt}/${w.maxAttempts} 次失败（已超出重试次数）：`}
+                  </span>
+                  <span fg={theme.ink.primary}>{w.error}</span>
+                </text>
+              ))}
+            </box>
+          ) : null}
+
+          {/* Floating Error / Auto-Stop Callout scoped to main column */}
+          {stoppedState ? (
+            <box
+              flexShrink={0}
+              flexDirection="column"
               backgroundColor={theme.bg.errorTint}
               border={["left"]}
               borderColor={theme.accent.crimson}
@@ -459,10 +586,15 @@ export function GameScreen({
             >
               <text>
                 <span bg={theme.accent.crimson} fg={theme.ink.inverse}>
-                  <strong>{` ${GLYPH.warn} 运行错误 `}</strong>
+                  <strong>
+                    {` ${GLYPH.warn} ${
+                      stoppedState.isConnectionStop ? "对局已自动停止" : "运行错误"
+                    } `}
+                  </strong>
                 </span>
-                <span fg={theme.ink.primary}>{`  ${errorMessage}`}</span>
+                <span fg={theme.ink.primary}>{`  ${stoppedState.reason}`}</span>
               </text>
+              <text fg={theme.ink.secondary}>{"按 q 或 Esc 返回大厅。"}</text>
             </box>
           ) : null}
 

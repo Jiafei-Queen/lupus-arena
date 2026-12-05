@@ -3,11 +3,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  AIConnectionError,
   GameRunner,
   HumanPlayerController,
   JsonlEventStore,
   readJsonlReplay,
   ScriptedPlayerController,
+  type RuntimeEvent,
 } from "../index.ts";
 
 describe("@lupus/runtime GameRunner & JsonlEventStore", () => {
@@ -237,5 +239,126 @@ describe("@lupus/runtime GameRunner & JsonlEventStore", () => {
       .events.filter((e) => e.type === "player_thought" && e.seat === 2);
     expect(seat2Thoughts.length).toBe(1);
     expect(runner.getGodView().phase).toBe("Night_WolfKill");
+  });
+
+  it("broadcasts connection_warning and connection_ok live, and stops game + aborts concurrent siblings when retries are exhausted", async () => {
+    const timeline: RuntimeEvent[] = [];
+    let siblingAborted = false;
+
+    const wolf1 = new ScriptedPlayerController({
+      seat: 1,
+      label: "Wolf-1",
+      handler: async (view, ctx) => {
+        if (view.pendingAction?.tool === "wolf_chat") {
+          ctx.onConnectionWarning?.({
+            seat: 1,
+            model: "test/model",
+            attempt: 1,
+            maxAttempts: 3,
+            maxRetries: 2,
+            willRetry: true,
+            error: "502 Bad Gateway",
+            timestamp: "2026-01-01T00:00:00.000Z",
+          });
+          ctx.onConnectionRecovered?.({
+            seat: 1,
+            model: "test/model",
+            attempt: 2,
+            timestamp: "2026-01-01T00:00:01.000Z",
+          });
+          return { action: { tool: "wolf_chat", message: "恢复后正常密谈" } };
+        }
+        // In concurrent Night_WolfKill, fail with AIConnectionError
+        ctx.onConnectionWarning?.({
+          seat: 1,
+          model: "test/model",
+          attempt: 3,
+          maxAttempts: 3,
+          maxRetries: 2,
+          willRetry: false,
+          error: "HTTP 401 Invalid credential",
+          timestamp: "2026-01-01T00:00:02.000Z",
+        });
+        ctx.onAudit?.({
+          level: "error",
+          code: "AI_CONNECTION_EXHAUSTED",
+          message: "1号连接连续失败，已超出最大重试次数",
+        });
+        throw new AIConnectionError({
+          seat: 1,
+          model: "test/model",
+          attempts: 3,
+          maxRetries: 2,
+          lastError: "HTTP 401 Invalid credential",
+        });
+      },
+    });
+
+    const wolf2 = new ScriptedPlayerController({
+      seat: 2,
+      label: "Wolf-2",
+      handler: async (view, ctx) => {
+        if (view.pendingAction?.tool === "wolf_chat") {
+          return { action: { tool: "wolf_chat", message: "收到" } };
+        }
+        // Wait until aborted by sibling failure in concurrent Night_WolfKill
+        return new Promise((_resolve, reject) => {
+          ctx.abortSignal?.addEventListener(
+            "abort",
+            () => {
+              siblingAborted = true;
+              reject(new Error("Aborted"));
+            },
+            { once: true },
+          );
+        });
+      },
+    });
+
+    const others = [3, 4, 5, 6].map(
+      (seat) => new ScriptedPlayerController({ seat, label: `Bot-${seat}` }),
+    );
+
+    const runner = new GameRunner({
+      game: {
+        gameId: "conn-stop-test",
+        presetId: "6p-standard",
+        fixedRoles: ["werewolf", "werewolf", "seer", "witch", "villager", "villager"],
+        seed: 77,
+      },
+      controllers: [wolf1, wolf2, ...others],
+    });
+
+    runner.subscribe((ev) => timeline.push(ev));
+
+    let caught: unknown;
+    try {
+      await runner.run({ maxSteps: 20 });
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(AIConnectionError);
+    expect(runner.isStopped).toBe(true);
+    expect(runner.isFinished).toBe(false);
+    expect(siblingAborted).toBe(true);
+    expect(await runner.stepOnce()).toBe(false);
+
+    expect(timeline.some((e) => e.type === "connection_warning" && e.warning.willRetry)).toBe(true);
+    expect(timeline.some((e) => e.type === "connection_ok" && e.info.seat === 1)).toBe(true);
+    expect(
+      timeline.some(
+        (e) =>
+          e.type === "game_stopped" &&
+          e.code === "AI_CONNECTION_EXHAUSTED" &&
+          e.seat === 1,
+      ),
+    ).toBe(true);
+
+    // Exhaustion audit event was still flushed to game state before stopping
+    const exhaustedAudits = runner
+      .getGodView()
+      .events.filter((e) => e.type === "audit_log" && e.code === "AI_CONNECTION_EXHAUSTED");
+    expect(exhaustedAudits.length).toBe(1);
   });
 });

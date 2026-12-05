@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { MockLanguageModelV1 } from "ai/test";
 import type { PlayerView } from "@lupus/protocol";
 import {
+  AIConnectionError,
   buildContextId,
   buildHistoryMessages,
   buildProviderOptions,
@@ -10,6 +11,8 @@ import {
   createExtraBodyFetch,
   decideWithAI,
   resolveRequestHeaders,
+  type ConnectionRecoveredEvent,
+  type ConnectionWarningEvent,
 } from "../index.ts";
 
 function makeSamplePlayerView(): PlayerView {
@@ -327,7 +330,7 @@ describe("@lupus/ai adapter", () => {
     });
   });
 
-  it("does not hang on streamText error parts and reports AI_CALL_ERROR + fallback", async () => {
+  it("does not hang on streamText error parts and throws AIConnectionError when retries are exhausted", async () => {
     const view = makeSamplePlayerView();
     const mockModel = new MockLanguageModelV1({
       doStream: async () => ({
@@ -344,23 +347,95 @@ describe("@lupus/ai adapter", () => {
       }),
     });
 
-    const audits: Array<{ code: string; message: string }> = [];
-    const decision = await decideWithAI(view, {
-      model: mockModel,
-      maxRetries: 0,
-      onThoughtDelta: () => {},
-      onAudit: (a) => audits.push({ code: a.code, message: a.message }),
-      fallback: () => ({ tool: "seer_check", target: 2 }),
-    });
+    const audits: Array<{ code: string; level: string; message: string }> = [];
+    const warnings: ConnectionWarningEvent[] = [];
+    const recoveries: ConnectionRecoveredEvent[] = [];
 
-    expect(decision.action).toEqual({ tool: "seer_check", target: 2 });
-    expect(decision.meta?.fallback).toBe(true);
+    let caught: unknown;
+    try {
+      await decideWithAI(view, {
+        model: mockModel,
+        maxRetries: 1,
+        onThoughtDelta: () => {},
+        onAudit: (a) => audits.push({ code: a.code, level: a.level, message: a.message }),
+        onConnectionWarning: (w) => warnings.push(w),
+        onConnectionRecovered: (r) => recoveries.push(r),
+        fallback: () => ({ tool: "seer_check", target: 2 }),
+      });
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(AIConnectionError);
+    const connErr = caught as AIConnectionError;
+    expect(connErr.seat).toBe(3);
+    expect(connErr.attempts).toBe(2);
+    expect(connErr.maxRetries).toBe(1);
+    expect(connErr.lastError).toContain("ECONNREFUSED");
+
+    expect(warnings.length).toBe(2);
+    expect(warnings[0]?.attempt).toBe(1);
+    expect(warnings[0]?.willRetry).toBe(true);
+    expect(warnings[1]?.attempt).toBe(2);
+    expect(warnings[1]?.willRetry).toBe(false);
+    expect(recoveries.length).toBe(0);
+
     expect(
       audits.some(
         (a) => a.code === "AI_CALL_ERROR" && a.message.includes("ECONNREFUSED"),
       ),
     ).toBe(true);
-    expect(audits.some((a) => a.code === "AI_ACTION_FALLBACK")).toBe(true);
+    expect(
+      audits.some((a) => a.code === "AI_CONNECTION_EXHAUSTED" && a.level === "error"),
+    ).toBe(true);
+    expect(audits.some((a) => a.code === "AI_ACTION_FALLBACK")).toBe(false);
+  });
+
+  it("emits connection warning on transient failure and recovery once connection succeeds", async () => {
+    const view = makeSamplePlayerView();
+    let calls = 0;
+    const mockModel = new MockLanguageModelV1({
+      doGenerate: async () => {
+        calls++;
+        if (calls === 1) {
+          throw new Error("503 Service Unavailable");
+        }
+        return {
+          text: "查验1号。",
+          toolCalls: [
+            {
+              toolCallType: "function",
+              toolCallId: "call-recovered",
+              toolName: "seer_check",
+              args: JSON.stringify({ thought: "查验1号。", target: 1 }),
+            },
+          ],
+          finishReason: "tool-calls",
+          usage: { promptTokens: 50, completionTokens: 12 },
+          rawCall: { rawPrompt: null, rawSettings: {} },
+        };
+      },
+    });
+
+    const warnings: ConnectionWarningEvent[] = [];
+    const recoveries: ConnectionRecoveredEvent[] = [];
+
+    const decision = await decideWithAI(view, {
+      model: mockModel,
+      maxRetries: 2,
+      onConnectionWarning: (w) => warnings.push(w),
+      onConnectionRecovered: (r) => recoveries.push(r),
+    });
+
+    expect(calls).toBe(2);
+    expect(decision.action).toEqual({ tool: "seer_check", target: 1 });
+    expect(decision.meta?.retries).toBe(1);
+    expect(warnings.length).toBe(1);
+    expect(warnings[0]?.willRetry).toBe(true);
+    expect(warnings[0]?.error).toContain("503 Service Unavailable");
+    expect(recoveries.length).toBe(1);
+    expect(recoveries[0]?.seat).toBe(3);
+    expect(recoveries[0]?.attempt).toBe(2);
   });
 
   it("extracts private thought from tool args and strips it from the validated Action", async () => {

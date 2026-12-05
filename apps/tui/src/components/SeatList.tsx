@@ -7,6 +7,7 @@ interface SeatListProps {
   seats: Array<PublicSeatInfo | GodSeatInfo>;
   selectedSeat: SeatId;
   awaitingSeats: Set<SeatId>;
+  warningSeats?: Set<SeatId>;
   humanSeat?: SeatId;
   humanRole?: GodSeatInfo["role"];
   wolfTeammates?: SeatId[];
@@ -25,6 +26,7 @@ export function SeatList({
   seats,
   selectedSeat,
   awaitingSeats,
+  warningSeats,
   humanSeat,
   humanRole,
   wolfTeammates,
@@ -77,6 +79,7 @@ export function SeatList({
         {seats.map((seat) => {
           const isSelected = seat.seat === selectedSeat;
           const isActing = awaitingSeats.has(seat.seat);
+          const hasWarning = warningSeats?.has(seat.seat) ?? false;
           const isHuman = humanSeat === seat.seat;
 
           let roleTag = "";
@@ -147,7 +150,14 @@ export function SeatList({
                 ) : (
                   <span fg={theme.ink.faint}>{" 未知 "}</span>
                 )}
-                {isActing ? (
+                {hasWarning ? (
+                  <>
+                    <span>{" "}</span>
+                    <span bg={theme.accentTint.amber} fg={theme.accent.amber}>
+                      <strong>{` ${GLYPH.warn} `}</strong>
+                    </span>
+                  </>
+                ) : isActing ? (
                   <>
                     <span>{" "}</span>
                     <span bg={theme.accentTint.slateBlue} fg={theme.accent.slateBlue}>

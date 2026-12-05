@@ -1,6 +1,9 @@
 import {
   generateText,
+  InvalidToolArgumentsError,
+  NoSuchToolError,
   streamText,
+  ToolCallRepairError,
   type CoreMessage,
   type LanguageModelV1,
 } from "ai";
@@ -9,6 +12,7 @@ import {
   type Action,
   type PlayerDecision,
   type PlayerView,
+  type SeatId,
   type TokenUsage,
 } from "@lupus/protocol";
 import {
@@ -32,16 +36,96 @@ export interface DecideAuditEvent {
   detail?: unknown;
 }
 
+export interface ConnectionWarningEvent {
+  seat: SeatId;
+  model: string;
+  attempt: number;
+  maxAttempts: number;
+  maxRetries: number;
+  willRetry: boolean;
+  error: string;
+  timestamp: string;
+}
+
+export interface ConnectionRecoveredEvent {
+  seat: SeatId;
+  model: string;
+  attempt: number;
+  timestamp: string;
+}
+
+export class AIConnectionError extends Error {
+  readonly code = "AI_CONNECTION_EXHAUSTED" as const;
+  readonly seat: SeatId;
+  readonly model: string;
+  readonly attempts: number;
+  readonly maxRetries: number;
+  readonly lastError: string;
+
+  constructor(params: {
+    seat: SeatId;
+    model: string;
+    attempts: number;
+    maxRetries: number;
+    lastError: string;
+    message?: string;
+    cause?: unknown;
+  }) {
+    super(
+      params.message ??
+        `${params.seat}号连接连续失败，已超出最大重试次数（共尝试 ${params.attempts} 次），自动停止对局。最后错误：${params.lastError}`,
+      { cause: params.cause },
+    );
+    this.name = "AIConnectionError";
+    this.seat = params.seat;
+    this.model = params.model;
+    this.attempts = params.attempts;
+    this.maxRetries = params.maxRetries;
+    this.lastError = params.lastError;
+  }
+}
+
 export interface DecideOptions {
   model?: LanguageModelV1;
   modelConfig?: AgentModelConfig;
   persona?: string;
   maxRetries?: number;
+  /**
+   * Base delay (ms) before retrying after a connection/API call error.
+   * Defaults to 1000ms when `modelConfig` is used, or 0ms for injected mock models.
+   */
+  retryDelayMs?: number;
+  /**
+   * If true, falls back to `fallback()` when connection/API call retries are exhausted
+   * instead of throwing `AIConnectionError`. Defaults to false (stops the game).
+   */
+  fallbackOnCallError?: boolean;
   validate?: (action: Action) => { ok: true } | { ok: false; error: string };
   fallback?: () => Action;
   onThoughtDelta?: (delta: string) => void;
   onAudit?: (audit: DecideAuditEvent) => void;
+  onConnectionWarning?: (warning: ConnectionWarningEvent) => void;
+  onConnectionRecovered?: (info: ConnectionRecoveredEvent) => void;
   abortSignal?: AbortSignal;
+}
+
+function sleepWithAbort(ms: number, abortSignal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    if (abortSignal?.aborted) {
+      reject(new Error("Aborted"));
+      return;
+    }
+    const timer = setTimeout(() => {
+      abortSignal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error("Aborted"));
+    };
+    abortSignal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 function extractUsage(rawUsage: unknown, providerMetadata?: unknown): TokenUsage | undefined {
@@ -76,15 +160,27 @@ function extractUsage(rawUsage: unknown, providerMetadata?: unknown): TokenUsage
   };
 }
 
+function isModelToolOutputError(err: unknown): boolean {
+  return (
+    InvalidToolArgumentsError.isInstance(err) ||
+    NoSuchToolError.isInstance(err) ||
+    ToolCallRepairError.isInstance(err)
+  );
+}
+
 function formatErrorMessage(err: unknown): string {
   if (!(err instanceof Error)) return String(err);
   const e = err as Error & {
+    code?: string;
     statusCode?: number;
     url?: string;
     responseBody?: string;
     cause?: unknown;
   };
   const parts: string[] = [e.message];
+  if (typeof e.code === "string" && e.code && !e.message.includes(e.code)) {
+    parts.push(`code=${e.code}`);
+  }
   if (typeof e.statusCode === "number") {
     parts.push(`HTTP ${e.statusCode}`);
   }
@@ -95,7 +191,12 @@ function formatErrorMessage(err: unknown): string {
     parts.push(`body=${e.responseBody.trim().slice(0, 300)}`);
   }
   if (e.cause instanceof Error && e.cause.message !== e.message) {
-    parts.push(`cause=${e.cause.message}`);
+    const causeCode = (e.cause as Error & { code?: string }).code;
+    parts.push(
+      causeCode && !e.cause.message.includes(causeCode)
+        ? `cause=${causeCode}: ${e.cause.message}`
+        : `cause=${e.cause.message}`,
+    );
   }
   return parts.join(" | ");
 }
@@ -133,7 +234,10 @@ export async function decideWithAI(
     { role: "user", content: buildCurrentTurnPrompt(view) },
   ];
   const tools = buildToolSet(pending);
-  const maxRetries = options.maxRetries ?? 2;
+  const maxRetries = Math.max(0, options.maxRetries ?? 2);
+  const maxAttempts = maxRetries + 1;
+  const retryDelayMs =
+    options.retryDelayMs ?? (options.model ? 0 : 1000);
   const modelLabel = options.modelConfig
     ? `${options.modelConfig.provider}/${options.modelConfig.modelId}`
     : model.modelId;
@@ -141,9 +245,15 @@ export async function decideWithAI(
   const startedAt = Date.now();
   const workingMessages: CoreMessage[] = [...baseMessages];
   let lastError = "模型未返回有效工具调用";
+  let lastFailureKind: "call_error" | "validation_error" | null = null;
+  let lastCallErr: unknown = undefined;
   let lastUsage: TokenUsage | undefined;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (options.abortSignal?.aborted) {
+      throw new Error("Aborted");
+    }
+
     try {
       let text = "";
       let toolCalls: Array<{ toolName: string; args: unknown }> = [];
@@ -196,6 +306,7 @@ export async function decideWithAI(
             providerMetadata = part.experimental_providerMetadata;
           } else if (part.type === "error") {
             streamError = part.error;
+            break;
           }
         }
         if (streamError !== null) {
@@ -211,6 +322,14 @@ export async function decideWithAI(
         rawUsage = result.usage;
         providerMetadata = result.experimental_providerMetadata;
       }
+
+      // Connection / API request succeeded — clear any active connection warnings for this seat.
+      options.onConnectionRecovered?.({
+        seat: view.self.seat,
+        model: modelLabel,
+        attempt: attempt + 1,
+        timestamp: new Date().toISOString(),
+      });
 
       lastUsage = extractUsage(rawUsage, providerMetadata);
 
@@ -265,6 +384,7 @@ export async function decideWithAI(
         }
       }
 
+      lastFailureKind = "validation_error";
       options.onAudit?.({
         level: "warn",
         code: "AI_ACTION_RETRY",
@@ -281,14 +401,96 @@ export async function decideWithAI(
         content: `[系统校验失败] ${lastError} 请修正参数并重新调用 \`${pending.tool}\` 工具。`,
       });
     } catch (err) {
+      if (options.abortSignal?.aborted) {
+        throw err;
+      }
+
+      if (isModelToolOutputError(err)) {
+        // The API connection succeeded; the model only emitted invalid tool name/arguments.
+        options.onConnectionRecovered?.({
+          seat: view.self.seat,
+          model: modelLabel,
+          attempt: attempt + 1,
+          timestamp: new Date().toISOString(),
+        });
+        lastFailureKind = "validation_error";
+        lastError = formatErrorMessage(err);
+        options.onAudit?.({
+          level: "warn",
+          code: "AI_ACTION_RETRY",
+          message: `${view.self.seat}号第 ${attempt + 1} 次决策校验失败：${lastError}`,
+          detail: { attempt, tool: pending.tool, error: lastError },
+        });
+        workingMessages.push({
+          role: "assistant",
+          content: `（尝试调用 ${pending.tool} 参数格式有误）`,
+        });
+        workingMessages.push({
+          role: "user",
+          content: `[系统校验失败] ${lastError} 请严格按参数要求重新调用 \`${pending.tool}\` 工具。`,
+        });
+        continue;
+      }
+
+      lastFailureKind = "call_error";
+      lastCallErr = err;
       lastError = formatErrorMessage(err);
+      const willRetry = attempt < maxRetries;
+      const timestamp = new Date().toISOString();
+
+      options.onConnectionWarning?.({
+        seat: view.self.seat,
+        model: modelLabel,
+        attempt: attempt + 1,
+        maxAttempts,
+        maxRetries,
+        willRetry,
+        error: lastError,
+        timestamp,
+      });
+
       options.onAudit?.({
         level: "warn",
         code: "AI_CALL_ERROR",
-        message: `${view.self.seat}号第 ${attempt + 1} 次模型调用异常：${lastError}`,
-        detail: { attempt, tool: pending.tool, error: lastError },
+        message: `${view.self.seat}号第 ${attempt + 1}/${maxAttempts} 次模型调用异常：${lastError}`,
+        detail: {
+          attempt: attempt + 1,
+          maxAttempts,
+          maxRetries,
+          willRetry,
+          tool: pending.tool,
+          model: modelLabel,
+          error: lastError,
+        },
       });
+
+      if (willRetry && retryDelayMs > 0) {
+        await sleepWithAbort(retryDelayMs * (attempt + 1), options.abortSignal);
+      }
     }
+  }
+
+  if (lastFailureKind === "call_error" && !options.fallbackOnCallError) {
+    const connErr = new AIConnectionError({
+      seat: view.self.seat,
+      model: modelLabel,
+      attempts: maxAttempts,
+      maxRetries,
+      lastError,
+      cause: lastCallErr,
+    });
+    options.onAudit?.({
+      level: "error",
+      code: "AI_CONNECTION_EXHAUSTED",
+      message: connErr.message,
+      detail: {
+        model: modelLabel,
+        attempts: maxAttempts,
+        maxRetries,
+        lastError,
+      },
+    });
+    throw connErr;
   }
 
   if (options.fallback) {
@@ -296,7 +498,7 @@ export async function decideWithAI(
     options.onAudit?.({
       level: "error",
       code: "AI_ACTION_FALLBACK",
-      message: `${view.self.seat}号重试耗尽（${maxRetries + 1}次），执行安全兜底动作 ${fallbackAction.tool}。最后错误：${lastError}`,
+      message: `${view.self.seat}号重试耗尽（${maxAttempts}次），执行安全兜底动作 ${fallbackAction.tool}。最后错误：${lastError}`,
       detail: { fallbackAction, lastError },
     });
 
@@ -314,6 +516,6 @@ export async function decideWithAI(
   }
 
   throw new Error(
-    `AI decision failed for seat ${view.self.seat} after ${maxRetries + 1} attempts: ${lastError}`,
+    `AI decision failed for seat ${view.self.seat} after ${maxAttempts} attempts: ${lastError}`,
   );
 }

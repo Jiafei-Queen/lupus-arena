@@ -2,6 +2,8 @@ import {
   decideWithAI,
   type AgentModelConfig,
   type AIModel,
+  type ConnectionRecoveredEvent,
+  type ConnectionWarningEvent,
   type DecideAuditEvent,
 } from "@lupus/ai";
 import type {
@@ -17,6 +19,8 @@ export interface ControllerContext {
   fallback: () => Action;
   onThoughtDelta?: (delta: string) => void;
   onAudit?: (audit: DecideAuditEvent) => void;
+  onConnectionWarning?: (warning: ConnectionWarningEvent) => void;
+  onConnectionRecovered?: (info: ConnectionRecoveredEvent) => void;
   abortSignal?: AbortSignal;
 }
 
@@ -34,6 +38,8 @@ export interface AIControllerOptions {
   modelConfig?: AgentModelConfig;
   persona?: string;
   maxRetries?: number;
+  retryDelayMs?: number;
+  fallbackOnCallError?: boolean;
 }
 
 export class AIPlayerController implements PlayerController {
@@ -61,10 +67,14 @@ export class AIPlayerController implements PlayerController {
       modelConfig: this.options.modelConfig,
       persona: this.options.persona,
       maxRetries: this.options.maxRetries,
+      retryDelayMs: this.options.retryDelayMs,
+      fallbackOnCallError: this.options.fallbackOnCallError,
       validate: ctx.validate,
       fallback: ctx.fallback,
       onThoughtDelta: ctx.onThoughtDelta,
       onAudit: ctx.onAudit,
+      onConnectionWarning: ctx.onConnectionWarning,
+      onConnectionRecovered: ctx.onConnectionRecovered,
       abortSignal: ctx.abortSignal,
     });
   }

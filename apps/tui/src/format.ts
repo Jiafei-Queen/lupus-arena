@@ -367,14 +367,19 @@ export function formatEvent(
       };
 
     case "audit_log": {
-      const isErr = event.level === "error" || event.code === "AI_CALL_ERROR";
+      const isErr = event.level === "error";
+      const isWarn = event.level === "warn";
       return {
         seq: event.seq,
         day: event.day,
         category: isErr ? "error" : "detail",
-        glyph: isErr ? GLYPH.warn : undefined,
-        tag: isErr ? "错误" : "审计",
-        tagColor: isErr ? theme.accent.crimson : theme.ink.muted,
+        glyph: isErr || isWarn ? GLYPH.warn : undefined,
+        tag: isErr ? "错误" : isWarn ? "警告" : "审计",
+        tagColor: isErr
+          ? theme.accent.crimson
+          : isWarn
+            ? theme.accent.amber
+            : theme.ink.muted,
         actorSeat: event.seat,
         body: `${event.seat ? `${event.seat}号 ` : ""}${event.code}: ${event.message}`,
         bodyColor: isErr ? theme.accent.crimson : theme.ink.muted,
@@ -425,4 +430,51 @@ export function extractSeatThoughts(
     }
   }
   return result;
+}
+
+export interface ConnectionWarningLogItem {
+  id: string;
+  seat: SeatId;
+  model: string;
+  attempt: number;
+  maxAttempts: number;
+  maxRetries: number;
+  willRetry: boolean;
+  error: string;
+  timestamp: string;
+  time: string;
+}
+
+export const MAX_CONNECTION_WARNING_LOGS = 8;
+
+let warningSeq = 0;
+
+export function formatWarningTime(isoTimestamp: string): string {
+  const date = new Date(isoTimestamp);
+  if (Number.isNaN(date.getTime())) return "--:--:--";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+export function appendConnectionWarning(
+  prev: ConnectionWarningLogItem[],
+  warning: Omit<ConnectionWarningLogItem, "id" | "time">,
+  maxItems: number = MAX_CONNECTION_WARNING_LOGS,
+): ConnectionWarningLogItem[] {
+  warningSeq++;
+  const item: ConnectionWarningLogItem = {
+    ...warning,
+    id: `${warning.seat}-${warning.attempt}-${warningSeq}`,
+    time: formatWarningTime(warning.timestamp),
+  };
+  const next = [...prev, item];
+  return next.length > maxItems ? next.slice(next.length - maxItems) : next;
+}
+
+export function clearConnectionWarningsForSeat(
+  prev: ConnectionWarningLogItem[],
+  seat: SeatId,
+): ConnectionWarningLogItem[] {
+  if (!prev.some((w) => w.seat === seat)) return prev;
+  return prev.filter((w) => w.seat !== seat);
 }
