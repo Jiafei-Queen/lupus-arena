@@ -88,6 +88,11 @@ export class AIConnectionError extends Error {
 export interface DecideOptions {
   model?: LanguageModelV1;
   modelConfig?: AgentModelConfig;
+  /**
+   * Optional dynamic resolver called before each attempt so hot-reloaded model
+   * configuration (e.g. fixed apiKey/baseURL/params) takes effect on retries too.
+   */
+  getModelConfig?: () => AgentModelConfig | undefined;
   persona?: string;
   maxRetries?: number;
   /**
@@ -219,10 +224,11 @@ export async function decideWithAI(
     seat: view.self.seat,
   };
 
-  const model =
+  let activeModelConfig = options.getModelConfig?.() ?? options.modelConfig;
+  let model =
     options.model ??
-    (options.modelConfig
-      ? resolveLanguageModel(options.modelConfig, placeholderCtx)
+    (activeModelConfig
+      ? resolveLanguageModel(activeModelConfig, placeholderCtx)
       : undefined);
   if (!model) {
     throw new Error("decideWithAI requires either model or modelConfig");
@@ -238,8 +244,8 @@ export async function decideWithAI(
   const maxAttempts = maxRetries + 1;
   const retryDelayMs =
     options.retryDelayMs ?? (options.model ? 0 : 1000);
-  const modelLabel = options.modelConfig
-    ? `${options.modelConfig.provider}/${options.modelConfig.modelId}`
+  let modelLabel = activeModelConfig
+    ? `${activeModelConfig.provider}/${activeModelConfig.modelId}`
     : model.modelId;
 
   const startedAt = Date.now();
@@ -254,6 +260,15 @@ export async function decideWithAI(
       throw new Error("Aborted");
     }
 
+    if (!options.model && options.getModelConfig) {
+      const latestConfig = options.getModelConfig();
+      if (latestConfig && latestConfig !== activeModelConfig) {
+        activeModelConfig = latestConfig;
+        model = resolveLanguageModel(activeModelConfig, placeholderCtx);
+        modelLabel = `${activeModelConfig.provider}/${activeModelConfig.modelId}`;
+      }
+    }
+
     try {
       let text = "";
       let toolCalls: Array<{ toolName: string; args: unknown }> = [];
@@ -261,10 +276,10 @@ export async function decideWithAI(
       let providerMetadata: unknown;
 
       const headers = resolveRequestHeaders(
-        options.modelConfig?.headers,
+        activeModelConfig?.headers,
         placeholderCtx,
       );
-      const providerOptions = buildProviderOptions(options.modelConfig);
+      const providerOptions = buildProviderOptions(activeModelConfig);
 
       const commonParams = {
         model,
@@ -274,14 +289,14 @@ export async function decideWithAI(
         toolChoice: { type: "tool", toolName: pending.tool } as const,
         // Retry is managed explicitly by decideWithAI so every failure is audited immediately.
         maxRetries: 0,
-        temperature: options.modelConfig?.temperature,
-        topP: options.modelConfig?.topP,
-        topK: options.modelConfig?.topK,
-        maxTokens: options.modelConfig?.maxTokens,
-        presencePenalty: options.modelConfig?.presencePenalty,
-        frequencyPenalty: options.modelConfig?.frequencyPenalty,
-        seed: options.modelConfig?.seed,
-        stopSequences: options.modelConfig?.stopSequences,
+        temperature: activeModelConfig?.temperature,
+        topP: activeModelConfig?.topP,
+        topK: activeModelConfig?.topK,
+        maxTokens: activeModelConfig?.maxTokens,
+        presencePenalty: activeModelConfig?.presencePenalty,
+        frequencyPenalty: activeModelConfig?.frequencyPenalty,
+        seed: activeModelConfig?.seed,
+        stopSequences: activeModelConfig?.stopSequences,
         headers,
         providerOptions: providerOptions as Record<string, Record<string, never>> | undefined,
         abortSignal: options.abortSignal,

@@ -42,11 +42,23 @@ export interface AIControllerOptions {
   fallbackOnCallError?: boolean;
 }
 
+export type AIControllerConfigPatch = Partial<
+  Pick<
+    AIControllerOptions,
+    | "model"
+    | "modelConfig"
+    | "persona"
+    | "maxRetries"
+    | "retryDelayMs"
+    | "fallbackOnCallError"
+  >
+>;
+
 export class AIPlayerController implements PlayerController {
   readonly seat: SeatId;
   readonly kind = "ai" as const;
   readonly label: string;
-  private readonly options: AIControllerOptions;
+  private options: AIControllerOptions;
 
   constructor(options: AIControllerOptions) {
     this.seat = options.seat;
@@ -55,7 +67,22 @@ export class AIPlayerController implements PlayerController {
       (options.modelConfig
         ? `${options.modelConfig.provider}/${options.modelConfig.modelId}`
         : options.model?.modelId ?? `AI-${options.seat}`);
-    this.options = options;
+    this.options = { ...options };
+  }
+
+  /**
+   * Hot-updates model / persona / retry configuration for subsequent turns
+   * (and in-flight retry attempts) without restarting the game.
+   */
+  updateConfig(patch: AIControllerConfigPatch): void {
+    this.options = {
+      ...this.options,
+      ...patch,
+    };
+  }
+
+  getConfig(): Readonly<AIControllerOptions> {
+    return this.options;
   }
 
   async decide(
@@ -65,6 +92,7 @@ export class AIPlayerController implements PlayerController {
     return decideWithAI(view, {
       model: this.options.model,
       modelConfig: this.options.modelConfig,
+      getModelConfig: () => this.options.modelConfig,
       persona: this.options.persona,
       maxRetries: this.options.maxRetries,
       retryDelayMs: this.options.retryDelayMs,

@@ -217,6 +217,14 @@ export function getProfilesConfigPath(
   return join(getLupusConfigDir(platform, env, homeDir), "profiles.json");
 }
 
+export function getLocalProfilesConfigPath(cwd: string = process.cwd()): string {
+  return resolve(cwd, "lupus.profiles.json");
+}
+
+export function getEnvConfigPath(cwd: string = process.cwd()): string {
+  return resolve(cwd, ".env");
+}
+
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
   return Math.max(min, Math.min(max, Math.round(value)));
@@ -243,21 +251,69 @@ function clampFeedHeightSetting(value: unknown): number {
   return Math.max(MIN_FEED_HEIGHT, Math.min(MAX_FEED_HEIGHT, rounded));
 }
 
-function readJsonObject(filePath: string): Record<string, unknown> | null {
-  if (!existsSync(filePath)) return null;
-  try {
-    const parsed = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    // Ignore malformed config file
+type JsonObjectReadResult =
+  | { ok: true; exists: false; rawText: null; value: null }
+  | { ok: true; exists: true; rawText: string; value: Record<string, unknown> }
+  | { ok: false; rawText: string | null; error: string };
+
+function readJsonObjectResult(filePath: string): JsonObjectReadResult {
+  if (!existsSync(filePath)) {
+    return { ok: true, exists: false, rawText: null, value: null };
   }
-  return null;
+  let rawText: string;
+  try {
+    rawText = readFileSync(filePath, "utf8");
+  } catch (err) {
+    return {
+      ok: false,
+      rawText: null,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+  if (!rawText.trim()) {
+    return {
+      ok: false,
+      rawText,
+      error: "配置文件为空",
+    };
+  }
+  try {
+    const parsed = JSON.parse(rawText) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return {
+        ok: true,
+        exists: true,
+        rawText,
+        value: parsed as Record<string, unknown>,
+      };
+    }
+    return {
+      ok: false,
+      rawText,
+      error: "根节点必须是 JSON 对象",
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      rawText,
+      error: `JSON 语法错误: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
 }
 
-export function loadTuiSettings(configPath: string = getTuiConfigPath()): TuiSettings {
-  const raw = readJsonObject(configPath) as TuiConfigFile | null;
+function readJsonObject(filePath: string): Record<string, unknown> | null {
+  const res = readJsonObjectResult(filePath);
+  return res.ok ? res.value : null;
+}
+
+export type TuiSettingsLoadResult =
+  | { ok: true; exists: boolean; rawText: string | null; settings: TuiSettings }
+  | { ok: false; rawText: string | null; error: string };
+
+export function parseTuiSettingsObject(
+  raw: TuiConfigFile | null,
+  env: NodeJS.ProcessEnv = process.env,
+): TuiSettings {
   const presetId: PresetId = isPresetId(raw?.presetId)
     ? raw.presetId
     : DEFAULT_TUI_SETTINGS.presetId;
@@ -280,9 +336,9 @@ export function loadTuiSettings(configPath: string = getTuiConfigPath()): TuiSet
     typeof raw?.profileId === "string" && raw.profileId.trim()
       ? raw.profileId.trim()
       : DEFAULT_TUI_SETTINGS.profileId;
-  const rawTheme = process.env.LUPUS_THEME || raw?.theme;
+  const rawTheme = env.LUPUS_THEME || raw?.theme;
   const theme = resolveThemeId(rawTheme);
-  const rawDayNightTheme = process.env.LUPUS_DAY_NIGHT_THEME || raw?.dayNightTheme;
+  const rawDayNightTheme = env.LUPUS_DAY_NIGHT_THEME || raw?.dayNightTheme;
   const dayNightTheme = resolveDayNightThemeMode(rawDayNightTheme);
   const saveReplay =
     typeof raw?.saveReplay === "boolean"
@@ -346,10 +402,55 @@ export function loadTuiSettings(configPath: string = getTuiConfigPath()): TuiSet
   };
 }
 
+export function loadTuiSettingsResult(
+  configPath: string = getTuiConfigPath(),
+  env: NodeJS.ProcessEnv = process.env,
+): TuiSettingsLoadResult {
+  const readRes = readJsonObjectResult(configPath);
+  if (!readRes.ok) {
+    return readRes;
+  }
+  return {
+    ok: true,
+    exists: readRes.exists,
+    rawText: readRes.rawText,
+    settings: parseTuiSettingsObject(readRes.value as TuiConfigFile | null, env),
+  };
+}
+
+export function loadTuiSettings(
+  configPath: string = getTuiConfigPath(),
+  env: NodeJS.ProcessEnv = process.env,
+): TuiSettings {
+  const res = loadTuiSettingsResult(configPath, env);
+  return res.ok ? res.settings : parseTuiSettingsObject(null, env);
+}
+
+export function areTuiSettingsEqual(a: TuiSettings, b: TuiSettings): boolean {
+  return (
+    a.presetId === b.presetId &&
+    a.mode === b.mode &&
+    a.humanSeat === b.humanSeat &&
+    a.humanName === b.humanName &&
+    a.profileId === b.profileId &&
+    a.theme === b.theme &&
+    a.dayNightTheme === b.dayNightTheme &&
+    a.saveReplay === b.saveReplay &&
+    a.messageWidth === b.messageWidth &&
+    a.messageAlign === b.messageAlign &&
+    a.scrollLines === b.scrollLines &&
+    a.sidebarPosition === b.sidebarPosition &&
+    a.sidebarWidth === b.sidebarWidth &&
+    a.sidebarSplitPercent === b.sidebarSplitPercent &&
+    a.chatInputHeight === b.chatInputHeight &&
+    a.feedHeight === b.feedHeight
+  );
+}
+
 export function saveTuiSettings(
   settings: Partial<TuiSettings>,
   configPath: string = getTuiConfigPath(),
-): void {
+): string | null {
   try {
     const existing = readJsonObject(configPath) ?? {};
     const merged: Record<string, unknown> = { ...existing };
@@ -435,10 +536,13 @@ export function saveTuiSettings(
       merged.feedHeight = clampFeedHeightSetting(settings.feedHeight);
     }
 
+    const serialized = `${JSON.stringify(merged, null, 2)}\n`;
     mkdirSync(dirname(configPath), { recursive: true });
-    writeFileSync(configPath, `${JSON.stringify(merged, null, 2)}\n`, "utf8");
+    writeFileSync(configPath, serialized, "utf8");
+    return serialized;
   } catch {
     // Ignore filesystem errors so TUI never crashes on read-only environments
+    return null;
   }
 }
 
@@ -463,8 +567,10 @@ function parseEnvJsonObject(
   return undefined;
 }
 
-function parseEnvHeaders(): Record<string, string> | undefined {
-  const obj = parseEnvJsonObject(process.env.LUPUS_HEADERS);
+function parseEnvHeaders(
+  env: NodeJS.ProcessEnv = process.env,
+): Record<string, string> | undefined {
+  const obj = parseEnvJsonObject(env.LUPUS_HEADERS);
   if (!obj) return undefined;
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(obj)) {
@@ -473,22 +579,22 @@ function parseEnvHeaders(): Record<string, string> | undefined {
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-function getEnvRequestDefaults(): Partial<AgentModelConfig> {
+function getEnvRequestDefaults(
+  env: NodeJS.ProcessEnv = process.env,
+): Partial<AgentModelConfig> {
   return {
-    temperature: parseOptionalNumber(
-      process.env.LUPUS_TEMPERATURE ?? process.env.LUPUS_TEMP,
-    ),
-    topP: parseOptionalNumber(process.env.LUPUS_TOP_P),
-    topK: parseOptionalNumber(process.env.LUPUS_TOP_K),
-    maxTokens: parseOptionalNumber(process.env.LUPUS_MAX_TOKENS),
-    presencePenalty: parseOptionalNumber(process.env.LUPUS_PRESENCE_PENALTY),
-    frequencyPenalty: parseOptionalNumber(process.env.LUPUS_FREQUENCY_PENALTY),
-    seed: parseOptionalNumber(process.env.LUPUS_SEED),
-    reasoningEffort: (process.env.LUPUS_REASONING_EFFORT || undefined) as
+    temperature: parseOptionalNumber(env.LUPUS_TEMPERATURE ?? env.LUPUS_TEMP),
+    topP: parseOptionalNumber(env.LUPUS_TOP_P),
+    topK: parseOptionalNumber(env.LUPUS_TOP_K),
+    maxTokens: parseOptionalNumber(env.LUPUS_MAX_TOKENS),
+    presencePenalty: parseOptionalNumber(env.LUPUS_PRESENCE_PENALTY),
+    frequencyPenalty: parseOptionalNumber(env.LUPUS_FREQUENCY_PENALTY),
+    seed: parseOptionalNumber(env.LUPUS_SEED),
+    reasoningEffort: (env.LUPUS_REASONING_EFFORT || undefined) as
       | ReasoningEffort
       | undefined,
-    headers: parseEnvHeaders(),
-    extraBody: parseEnvJsonObject(process.env.LUPUS_EXTRA_BODY),
+    headers: parseEnvHeaders(env),
+    extraBody: parseEnvJsonObject(env.LUPUS_EXTRA_BODY),
   };
 }
 
@@ -551,17 +657,17 @@ const DEFAULT_ENV_MODELS: Array<{
   envKey: string;
   id: string;
   name: string;
-  buildSpec: () => SeatModelSpec;
+  buildSpec: (env: NodeJS.ProcessEnv) => SeatModelSpec;
 }> = [
   {
     envKey: "OPENAI_API_KEY",
     id: "openai",
     name: "OpenAI Responses (gpt-4.1-mini)",
-    buildSpec: () => ({
-      label: process.env.LUPUS_OPENAI_MODEL ?? "gpt-4.1-mini",
+    buildSpec: (env) => ({
+      label: env.LUPUS_OPENAI_MODEL ?? "gpt-4.1-mini",
       modelConfig: {
         provider: "openai",
-        modelId: process.env.LUPUS_OPENAI_MODEL ?? "gpt-4.1-mini",
+        modelId: env.LUPUS_OPENAI_MODEL ?? "gpt-4.1-mini",
       },
     }),
   },
@@ -569,12 +675,11 @@ const DEFAULT_ENV_MODELS: Array<{
     envKey: "ANTHROPIC_API_KEY",
     id: "anthropic",
     name: "Anthropic (claude-sonnet-4)",
-    buildSpec: () => ({
-      label: process.env.LUPUS_ANTHROPIC_MODEL ?? "claude-sonnet-4",
+    buildSpec: (env) => ({
+      label: env.LUPUS_ANTHROPIC_MODEL ?? "claude-sonnet-4",
       modelConfig: {
         provider: "anthropic",
-        modelId:
-          process.env.LUPUS_ANTHROPIC_MODEL ?? "claude-sonnet-4-20250514",
+        modelId: env.LUPUS_ANTHROPIC_MODEL ?? "claude-sonnet-4-20250514",
       },
     }),
   },
@@ -582,11 +687,11 @@ const DEFAULT_ENV_MODELS: Array<{
     envKey: "GOOGLE_GENERATIVE_AI_API_KEY",
     id: "google",
     name: "Google (gemini-2.5-flash)",
-    buildSpec: () => ({
-      label: process.env.LUPUS_GOOGLE_MODEL ?? "gemini-2.5-flash",
+    buildSpec: (env) => ({
+      label: env.LUPUS_GOOGLE_MODEL ?? "gemini-2.5-flash",
       modelConfig: {
         provider: "google",
-        modelId: process.env.LUPUS_GOOGLE_MODEL ?? "gemini-2.5-flash",
+        modelId: env.LUPUS_GOOGLE_MODEL ?? "gemini-2.5-flash",
       },
     }),
   },
@@ -594,13 +699,13 @@ const DEFAULT_ENV_MODELS: Array<{
     envKey: "DEEPSEEK_API_KEY",
     id: "deepseek",
     name: "DeepSeek (openai-compatible)",
-    buildSpec: () => ({
-      label: process.env.LUPUS_DEEPSEEK_MODEL ?? "deepseek-chat",
+    buildSpec: (env) => ({
+      label: env.LUPUS_DEEPSEEK_MODEL ?? "deepseek-chat",
       modelConfig: {
         provider: "openai-compatible",
-        modelId: process.env.LUPUS_DEEPSEEK_MODEL ?? "deepseek-chat",
+        modelId: env.LUPUS_DEEPSEEK_MODEL ?? "deepseek-chat",
         baseURL: "https://api.deepseek.com/v1",
-        apiKey: process.env.DEEPSEEK_API_KEY,
+        apiKey: env.DEEPSEEK_API_KEY,
       },
     }),
   },
@@ -608,13 +713,13 @@ const DEFAULT_ENV_MODELS: Array<{
     envKey: "OPENROUTER_API_KEY",
     id: "openrouter",
     name: "OpenRouter (openai-compatible)",
-    buildSpec: () => ({
-      label: process.env.LUPUS_OPENROUTER_MODEL ?? "openai/gpt-4o-mini",
+    buildSpec: (env) => ({
+      label: env.LUPUS_OPENROUTER_MODEL ?? "openai/gpt-4o-mini",
       modelConfig: {
         provider: "openai-compatible",
-        modelId: process.env.LUPUS_OPENROUTER_MODEL ?? "openai/gpt-4o-mini",
+        modelId: env.LUPUS_OPENROUTER_MODEL ?? "openai/gpt-4o-mini",
         baseURL: "https://openrouter.ai/api/v1",
-        apiKey: process.env.OPENROUTER_API_KEY,
+        apiKey: env.OPENROUTER_API_KEY,
       },
     }),
   },
@@ -632,9 +737,10 @@ function parseOptionalNonNegInt(val: unknown): number | undefined {
 }
 
 function resolveMaxRetries(
+  env: NodeJS.ProcessEnv,
   ...layers: Array<RequestParamsConfig | undefined>
 ): number | undefined {
-  let resolved = parseOptionalNonNegInt(process.env.LUPUS_MAX_RETRIES);
+  let resolved = parseOptionalNonNegInt(env.LUPUS_MAX_RETRIES);
   for (const layer of layers) {
     if (!layer) continue;
     const candidate = parseOptionalNonNegInt(
@@ -647,46 +753,114 @@ function resolveMaxRetries(
   return resolved;
 }
 
-function loadCustomConfigProfiles(profilesPath?: string): LineupProfile[] {
-  const candidates = profilesPath
-    ? [profilesPath]
-    : [resolve(process.cwd(), "lupus.profiles.json"), getProfilesConfigPath()];
+export interface DiscoverProfilesOptions {
+  profilesPath?: string;
+  localProfilesPath?: string;
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+type CustomProfilesLoadResult =
+  | {
+      ok: true;
+      profiles: LineupProfile[];
+      sourcePath: string | null;
+      rawText: string | null;
+    }
+  | {
+      ok: false;
+      error: string;
+      sourcePath: string;
+      rawText: string | null;
+    };
+
+function loadCustomConfigProfilesResult(
+  options: DiscoverProfilesOptions = {},
+): CustomProfilesLoadResult {
+  const env = options.env ?? process.env;
+  const candidates: string[] = [];
+  if (options.localProfilesPath) {
+    candidates.push(options.localProfilesPath);
+  } else if (!options.profilesPath) {
+    candidates.push(getLocalProfilesConfigPath(options.cwd));
+  }
+  if (options.profilesPath) {
+    candidates.push(options.profilesPath);
+  } else {
+    candidates.push(getProfilesConfigPath(process.platform, env));
+  }
 
   for (const filePath of candidates) {
     if (!existsSync(filePath)) continue;
-    try {
-      const raw = JSON.parse(readFileSync(filePath, "utf8")) as ProfilesConfigFile;
-      if (!Array.isArray(raw.profiles)) continue;
-      const envDefaults = getEnvRequestDefaults();
-
-      return raw.profiles
-        .filter((p) => p.id && p.name && Array.isArray(p.models) && p.models.length > 0)
-        .map((p) => ({
-          id: `custom:${p.id}`,
-          name: `${p.name} (配置)`,
-          description: p.description ?? `来自 ${filePath}`,
-          mode: "ai" as const,
-          models: p.models.map((m) => ({
-            label: m.label ?? m.modelId,
-            persona: m.persona,
-            maxRetries: resolveMaxRetries(raw.defaults, p, m),
-            modelConfig: {
-              ...mergeRequestParams(envDefaults, raw.defaults, p, m),
-              provider: m.provider,
-              modelId: m.modelId,
-              apiKey: m.apiKey,
-              baseURL: m.baseURL,
-            },
-          })),
-        }));
-    } catch {
-      // Ignore malformed optional config file
+    const readRes = readJsonObjectResult(filePath);
+    if (!readRes.ok) {
+      return {
+        ok: false,
+        error: readRes.error,
+        sourcePath: filePath,
+        rawText: readRes.rawText,
+      };
     }
+    const raw = readRes.value as ProfilesConfigFile;
+    if (raw.profiles !== undefined && !Array.isArray(raw.profiles)) {
+      return {
+        ok: false,
+        error: `"profiles" 字段必须是数组`,
+        sourcePath: filePath,
+        rawText: readRes.rawText,
+      };
+    }
+    const envDefaults = getEnvRequestDefaults(env);
+    const list = Array.isArray(raw.profiles) ? raw.profiles : [];
+    const customProfiles = list
+      .filter((p) => p && p.id && p.name && Array.isArray(p.models) && p.models.length > 0)
+      .map((p) => ({
+        id: `custom:${p.id}`,
+        name: `${p.name} (配置)`,
+        description: p.description ?? `来自 ${filePath}`,
+        mode: "ai" as const,
+        models: p.models.map((m) => ({
+          label: m.label ?? m.modelId,
+          persona: m.persona,
+          maxRetries: resolveMaxRetries(env, raw.defaults, p, m),
+          modelConfig: {
+            ...mergeRequestParams(envDefaults, raw.defaults, p, m),
+            provider: m.provider,
+            modelId: m.modelId,
+            apiKey: m.apiKey,
+            baseURL: m.baseURL,
+          },
+        })),
+      }));
+
+    return {
+      ok: true,
+      profiles: customProfiles,
+      sourcePath: filePath,
+      rawText: readRes.rawText,
+    };
   }
-  return [];
+  return { ok: true, profiles: [], sourcePath: null, rawText: null };
 }
 
-export function discoverLineupProfiles(profilesPath?: string): LineupProfile[] {
+export type ProfilesLoadResult =
+  | {
+      ok: true;
+      profiles: LineupProfile[];
+      sourcePath: string | null;
+      rawText: string | null;
+    }
+  | {
+      ok: false;
+      error: string;
+      sourcePath: string;
+      rawText: string | null;
+    };
+
+function buildAllLineupProfiles(
+  customProfiles: LineupProfile[],
+  env: NodeJS.ProcessEnv = process.env,
+): LineupProfile[] {
   const profiles: LineupProfile[] = [
     {
       id: "demo",
@@ -697,28 +871,28 @@ export function discoverLineupProfiles(profilesPath?: string): LineupProfile[] {
   ];
 
   // Custom config profiles first (after demo)
-  profiles.push(...loadCustomConfigProfiles(profilesPath));
+  profiles.push(...customProfiles);
 
-  const envDefaults = getEnvRequestDefaults();
-  const envMaxRetries = resolveMaxRetries();
+  const envDefaults = getEnvRequestDefaults(env);
+  const envMaxRetries = resolveMaxRetries(env);
 
   // Custom OpenAI-compatible env
-  if (process.env.LUPUS_BASE_URL && process.env.LUPUS_MODEL) {
+  if (env.LUPUS_BASE_URL && env.LUPUS_MODEL) {
     profiles.push({
       id: "compat-env",
-      name: `自定义兼容 (${process.env.LUPUS_MODEL})`,
-      description: `BaseURL: ${process.env.LUPUS_BASE_URL}`,
+      name: `自定义兼容 (${env.LUPUS_MODEL})`,
+      description: `BaseURL: ${env.LUPUS_BASE_URL}`,
       mode: "ai",
       models: [
         {
-          label: process.env.LUPUS_MODEL,
+          label: env.LUPUS_MODEL,
           maxRetries: envMaxRetries,
           modelConfig: {
             ...envDefaults,
             provider: "openai-compatible",
-            modelId: process.env.LUPUS_MODEL,
-            baseURL: process.env.LUPUS_BASE_URL,
-            apiKey: process.env.LUPUS_API_KEY ?? process.env.OPENAI_API_KEY,
+            modelId: env.LUPUS_MODEL,
+            baseURL: env.LUPUS_BASE_URL,
+            apiKey: env.LUPUS_API_KEY ?? env.OPENAI_API_KEY,
           },
         },
       ],
@@ -728,8 +902,8 @@ export function discoverLineupProfiles(profilesPath?: string): LineupProfile[] {
   // Detected provider env vars
   const detectedSpecs: SeatModelSpec[] = [];
   for (const item of DEFAULT_ENV_MODELS) {
-    if (process.env[item.envKey]) {
-      const baseSpec = item.buildSpec();
+    if (env[item.envKey]) {
+      const baseSpec = item.buildSpec(env);
       const specWithDefaults: SeatModelSpec = {
         ...baseSpec,
         maxRetries: baseSpec.maxRetries ?? envMaxRetries,
@@ -760,6 +934,88 @@ export function discoverLineupProfiles(profilesPath?: string): LineupProfile[] {
   }
 
   return profiles;
+}
+
+export function discoverLineupProfilesResult(
+  options: DiscoverProfilesOptions = {},
+): ProfilesLoadResult {
+  const env = options.env ?? process.env;
+  const customRes = loadCustomConfigProfilesResult(options);
+  if (!customRes.ok) {
+    return customRes;
+  }
+  return {
+    ok: true,
+    profiles: buildAllLineupProfiles(customRes.profiles, env),
+    sourcePath: customRes.sourcePath,
+    rawText: customRes.rawText,
+  };
+}
+
+export function discoverLineupProfiles(
+  profilesPath?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): LineupProfile[] {
+  const res = discoverLineupProfilesResult({ profilesPath, env });
+  return res.ok ? res.profiles : buildAllLineupProfiles([], env);
+}
+
+/**
+ * Parses standard `.env` file syntax (`KEY=VALUE`, optional `export `, single/double quotes, `#` comments).
+ */
+export function parseDotEnv(content: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  const lines = content.split(/\r?\n/);
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+
+    const line = trimmed.startsWith("export ")
+      ? trimmed.slice("export ".length).trimStart()
+      : trimmed;
+
+    const eqIdx = line.indexOf("=");
+    if (eqIdx <= 0) continue;
+
+    const key = line.slice(0, eqIdx).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+
+    let value = line.slice(eqIdx + 1).trim();
+    if (value.startsWith('"')) {
+      let parsed = "";
+      let escaped = false;
+      for (let i = 1; i < value.length; i++) {
+        const ch = value[i]!;
+        if (escaped) {
+          if (ch === "n") parsed += "\n";
+          else if (ch === "r") parsed += "\r";
+          else if (ch === "t") parsed += "\t";
+          else parsed += ch;
+          escaped = false;
+        } else if (ch === "\\") {
+          escaped = true;
+        } else if (ch === '"') {
+          break;
+        } else {
+          parsed += ch;
+        }
+      }
+      value = parsed;
+    } else if (value.startsWith("'")) {
+      const endQuote = value.indexOf("'", 1);
+      value = endQuote >= 0 ? value.slice(1, endQuote) : value.slice(1);
+    } else {
+      const commentIdx = value.search(/\s+#/);
+      if (commentIdx >= 0) {
+        value = value.slice(0, commentIdx).trimEnd();
+      }
+    }
+
+    result[key] = value;
+  }
+
+  return result;
 }
 
 export function discoverDefaultThemeName(configPath: string = getTuiConfigPath()): string | undefined {

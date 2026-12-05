@@ -14,12 +14,14 @@ import {
   type SidebarPosition,
   type TuiSettings,
 } from "../config.ts";
+import type { ConfigNotice } from "../config-watcher.ts";
 import { PHASE_LABELS } from "../format.ts";
 import {
   DAY_NIGHT_THEME_LABELS,
   GLYPH,
   PhaseThemeProvider,
   resolvePhaseTone,
+  THICK_RAIL_CHARS,
   usePhaseTheme,
   useTheme,
 } from "../theme.ts";
@@ -38,6 +40,8 @@ import {
 
 interface ReplayScreenProps {
   filePath: string;
+  configNotice?: ConfigNotice | null;
+  onReloadConfig?: () => void;
   messageWidth: number;
   messageAlign?: MessageAlign;
   scrollLines: number;
@@ -51,6 +55,8 @@ interface ReplayScreenProps {
 
 export function ReplayScreen({
   filePath,
+  configNotice,
+  onReloadConfig,
   messageWidth,
   messageAlign = DEFAULT_MESSAGE_ALIGN,
   scrollLines,
@@ -212,6 +218,10 @@ export function ReplayScreen({
     }
     if (key.name === "n") {
       cycleDayNightMode(1);
+      return;
+    }
+    if (key.name === "r" && onReloadConfig) {
+      onReloadConfig();
       return;
     }
     if (key.name === "t") {
@@ -397,6 +407,25 @@ export function ReplayScreen({
           onUpdateSettings?.({ feedHeight: nextH });
         }}
       />
+      {configNotice?.level === "error" ? (
+        <box
+          flexShrink={0}
+          flexDirection="column"
+          backgroundColor={theme.accentTint.amber}
+          border={["left"]}
+          borderColor={theme.accent.amber}
+          customBorderChars={THICK_RAIL_CHARS}
+          paddingLeft={1}
+          paddingRight={2}
+        >
+          <text>
+            <span bg={theme.accent.amber} fg={theme.ink.inverse}>
+              <strong>{` ${GLYPH.warn} 配置热重载失败 `}</strong>
+            </span>
+            <span fg={theme.ink.primary}>{`  ${configNotice.message}`}</span>
+          </text>
+        </box>
+      ) : null}
     </box>
   );
 
@@ -435,6 +464,29 @@ export function ReplayScreen({
           </span>
         </text>
         <text>
+          {configNotice ? (
+            <>
+              <span
+                bg={
+                  configNotice.level === "error"
+                    ? theme.accentTint.amber
+                    : theme.accentTint.sage
+                }
+                fg={
+                  configNotice.level === "error"
+                    ? theme.accent.amber
+                    : theme.accent.sage
+                }
+              >
+                <strong>
+                  {configNotice.level === "error"
+                    ? ` ${GLYPH.warn} ${configNotice.shortLabel} `
+                    : ` ${GLYPH.reload} ${configNotice.shortLabel} `}
+                </strong>
+              </span>
+              <span>{"  "}</span>
+            </>
+          ) : null}
           <span bg={theme.bg.surface} fg={theme.ink.primary}>
             {` ${cursor} / ${allEvents.length} `}
           </span>
@@ -486,6 +538,7 @@ export function ReplayScreen({
           { key: "d", label: "明细" },
           { key: "c", label: "主题" },
           { key: "n", label: "昼夜" },
+          { key: "r", label: "重载" },
           { key: "q", label: "返回" },
         ]}
         right={

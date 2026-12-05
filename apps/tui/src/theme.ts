@@ -1497,6 +1497,7 @@ export const GLYPH = {
   play: "▸",
   check: "✓",
   warn: "!",
+  reload: "↻",
   thinking: "⋯",
 } as const;
 

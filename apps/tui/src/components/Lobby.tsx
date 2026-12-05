@@ -25,12 +25,14 @@ import {
   type SidebarPosition,
   type TuiSettings,
 } from "../config.ts";
+import type { ConfigNotice } from "../config-watcher.ts";
 import {
   DAY_NIGHT_THEME_LABELS,
   GLYPH,
   nextDayNightThemeMode,
   resolvePhaseTheme,
   THEME_IDS,
+  THICK_RAIL_CHARS,
   useTheme,
 } from "../theme.ts";
 import { KeycapFooter } from "./ui.tsx";
@@ -38,6 +40,8 @@ import { KeycapFooter } from "./ui.tsx";
 interface LobbyProps {
   profiles: LineupProfile[];
   settings: TuiSettings;
+  configNotice?: ConfigNotice | null;
+  onReloadConfig?: () => void;
   onUpdateSettings: (patch: Partial<TuiSettings>) => void;
   onStartGame: (config: GameLaunchConfig) => void;
   onOpenReplay: (filePath: string) => void;
@@ -80,6 +84,8 @@ type MenuRow =
 export function Lobby({
   profiles,
   settings,
+  configNotice,
+  onReloadConfig,
   onUpdateSettings,
   onStartGame,
   onOpenReplay,
@@ -333,6 +339,10 @@ export function Lobby({
       onUpdateSettings({
         dayNightTheme: nextDayNightThemeMode(dayNightTheme, 1),
       });
+      return;
+    }
+    if (key.name === "r" && onReloadConfig) {
+      onReloadConfig();
       return;
     }
     if (key.name === "up" || key.name === "k") {
@@ -724,6 +734,27 @@ export function Lobby({
             </box>
           </box>
 
+          {/* Non-fatal Config Reload Warning Banner */}
+          {configNotice?.level === "error" ? (
+            <box
+              flexShrink={0}
+              flexDirection="column"
+              backgroundColor={theme.accentTint.amber}
+              border={["left"]}
+              borderColor={theme.accent.amber}
+              customBorderChars={THICK_RAIL_CHARS}
+              paddingLeft={1}
+              paddingRight={2}
+            >
+              <text>
+                <span bg={theme.accent.amber} fg={theme.ink.inverse}>
+                  <strong>{` ${GLYPH.warn} 配置热重载失败 `}</strong>
+                </span>
+                <span fg={theme.ink.primary}>{`  ${configNotice.message}`}</span>
+              </text>
+            </box>
+          ) : null}
+
           {/* Floating Action Deck */}
           <box flexDirection="column" flexShrink={0} gap={1}>
             <box
@@ -815,15 +846,39 @@ export function Lobby({
           { key: "↑↓", label: "选择" },
           { key: "←→", label: "切换" },
           { key: "c", label: "主题" },
+          { key: "r", label: "重载" },
           { key: "Enter", label: "确认" },
           { key: "q", label: "退出" },
         ]}
         right={
-          <text fg={theme.ink.muted}>
-            {profiles.length > 1
-              ? `已配置 ${profiles.length - 1} 套模型阵容`
-              : "配置 API Key 环境变量可启用真实模型"}
-          </text>
+          configNotice ? (
+            <text>
+              <span
+                bg={
+                  configNotice.level === "error"
+                    ? theme.accentTint.amber
+                    : theme.accentTint.sage
+                }
+                fg={
+                  configNotice.level === "error"
+                    ? theme.accent.amber
+                    : theme.accent.sage
+                }
+              >
+                <strong>
+                  {configNotice.level === "error"
+                    ? ` ${GLYPH.warn} ${configNotice.shortLabel} `
+                    : ` ${GLYPH.reload} ${configNotice.shortLabel} `}
+                </strong>
+              </span>
+            </text>
+          ) : (
+            <text fg={theme.ink.muted}>
+              {profiles.length > 1
+                ? `已配置 ${profiles.length - 1} 套模型阵容`
+                : "配置 API Key 环境变量可启用真实模型"}
+            </text>
+          )
         }
       />
     </box>

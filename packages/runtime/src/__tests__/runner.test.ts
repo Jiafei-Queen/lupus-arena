@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   AIConnectionError,
+  AIPlayerController,
   GameRunner,
   HumanPlayerController,
   JsonlEventStore,
@@ -360,5 +361,44 @@ describe("@lupus/runtime GameRunner & JsonlEventStore", () => {
       .getGodView()
       .events.filter((e) => e.type === "audit_log" && e.code === "AI_CONNECTION_EXHAUSTED");
     expect(exhaustedAudits.length).toBe(1);
+  });
+
+  it("supports hot-updating AIPlayerController configuration without recreating the controller", () => {
+    const ctrl = new AIPlayerController({
+      seat: 3,
+      label: "Model-A",
+      modelConfig: {
+        provider: "openai",
+        modelId: "gpt-4.1-mini",
+        temperature: 0.7,
+      },
+      persona: "谨慎冷静",
+      maxRetries: 2,
+    });
+
+    expect(ctrl.label).toBe("Model-A");
+    expect(ctrl.getConfig().modelConfig?.modelId).toBe("gpt-4.1-mini");
+    expect(ctrl.getConfig().modelConfig?.temperature).toBe(0.7);
+    expect(ctrl.getConfig().persona).toBe("谨慎冷静");
+    expect(ctrl.getConfig().maxRetries).toBe(2);
+
+    ctrl.updateConfig({
+      modelConfig: {
+        provider: "anthropic",
+        modelId: "claude-sonnet-4-20250514",
+        temperature: 0.3,
+      },
+      persona: "激进悍跳",
+      maxRetries: 4,
+    });
+
+    // Seat identity stays stable while runtime config hot-updates
+    expect(ctrl.seat).toBe(3);
+    expect(ctrl.label).toBe("Model-A");
+    expect(ctrl.getConfig().modelConfig?.provider).toBe("anthropic");
+    expect(ctrl.getConfig().modelConfig?.modelId).toBe("claude-sonnet-4-20250514");
+    expect(ctrl.getConfig().modelConfig?.temperature).toBe(0.3);
+    expect(ctrl.getConfig().persona).toBe("激进悍跳");
+    expect(ctrl.getConfig().maxRetries).toBe(4);
   });
 });

@@ -33,6 +33,7 @@ import {
   type SidebarPosition,
   type TuiSettings,
 } from "../config.ts";
+import type { ConfigNotice } from "../config-watcher.ts";
 import { createDemoBotController } from "../demo-bot.ts";
 import {
   appendConnectionWarning,
@@ -68,6 +69,8 @@ import {
 interface GameScreenProps {
   config: GameLaunchConfig;
   profile: LineupProfile;
+  configNotice?: ConfigNotice | null;
+  onReloadConfig?: () => void;
   messageWidth: number;
   messageAlign?: MessageAlign;
   scrollLines: number;
@@ -85,6 +88,8 @@ type FocusPane = "seats" | "feed" | "inspector";
 export function GameScreen({
   config,
   profile,
+  configNotice,
+  onReloadConfig,
   messageWidth,
   messageAlign = DEFAULT_MESSAGE_ALIGN,
   scrollLines,
@@ -100,6 +105,9 @@ export function GameScreen({
   const { width: termWidth, height: termHeight } = useTerminalDimensions();
   const runnerRef = useRef<GameRunner | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const profileRef = useRef<LineupProfile>(profile);
+  profileRef.current = profile;
+  const aiControllersRef = useRef<AIPlayerController[]>([]);
 
   const [liveSidebarWidth, setLiveSidebarWidth] = useState(sidebarWidth);
   const [liveSplitPercent, setLiveSplitPercent] = useState(sidebarSplitPercent);
@@ -157,8 +165,10 @@ export function GameScreen({
     const abortController = new AbortController();
     abortRef.current = abortController;
 
+    const initialProfile = profileRef.current;
     const controllers: PlayerController[] = [];
-    const models = profile.models ?? [];
+    const aiControllers: AIPlayerController[] = [];
+    const models = initialProfile.models ?? [];
 
     for (let seat = 1; seat <= preset.roles.length; seat++) {
       if (config.mode === "human" && seat === config.humanSeat) {
@@ -185,21 +195,22 @@ export function GameScreen({
             },
           }),
         );
-      } else if (profile.mode === "ai" && models.length > 0) {
+      } else if (initialProfile.mode === "ai" && models.length > 0) {
         const spec = models[(seat - 1) % models.length]!;
-        controllers.push(
-          new AIPlayerController({
-            seat,
-            label: spec.label,
-            modelConfig: spec.modelConfig,
-            persona: spec.persona,
-            maxRetries: spec.maxRetries,
-          }),
-        );
+        const aiController = new AIPlayerController({
+          seat,
+          label: spec.label,
+          modelConfig: spec.modelConfig,
+          persona: spec.persona,
+          maxRetries: spec.maxRetries,
+        });
+        aiControllers.push(aiController);
+        controllers.push(aiController);
       } else {
         controllers.push(createDemoBotController(seat, `Demo-${seat}`, 420));
       }
     }
+    aiControllersRef.current = aiControllers;
 
     const gameId = `lupus-${Date.now().toString(36)}`;
     const filePath = config.saveReplay
@@ -328,8 +339,26 @@ export function GameScreen({
       unsubscribe();
       abortController.abort();
       runnerRef.current = null;
+      aiControllersRef.current = [];
     };
-  }, [config, profile]);
+  }, [config]);
+
+  // Hot-reload active AI controllers when profiles.json / .env updates mid-game (without restarting the game)
+  useEffect(() => {
+    const aiControllers = aiControllersRef.current;
+    if (aiControllers.length === 0) return;
+    if (profile.mode !== "ai" || !profile.models || profile.models.length === 0) {
+      return;
+    }
+    for (const controller of aiControllers) {
+      const spec = profile.models[(controller.seat - 1) % profile.models.length]!;
+      controller.updateConfig({
+        modelConfig: spec.modelConfig,
+        persona: spec.persona,
+        maxRetries: spec.maxRetries,
+      });
+    }
+  }, [profile]);
 
   const isGameOver = godView?.phase === "GameOver";
   const isStopped = stoppedState !== null;
@@ -375,6 +404,11 @@ export function GameScreen({
 
     if (key.name === "n" && !humanPrompt) {
       cycleDayNightMode(1);
+      return;
+    }
+
+    if (key.name === "r" && !humanPrompt && onReloadConfig) {
+      onReloadConfig();
       return;
     }
 
@@ -521,7 +555,8 @@ export function GameScreen({
   const effectiveFeedHeight =
     liveFeedHeight > 0 ? clampFeedHeight(liveFeedHeight, maxFeedRows) : 0;
 
-  const hasBottomCallout = hasConnectionWarning || stoppedState !== null;
+  const hasConfigError = configNotice?.level === "error";
+  const hasBottomCallout = hasConnectionWarning || stoppedState !== null || hasConfigError;
 
   const sidebarColumn = (
     <box
@@ -731,6 +766,28 @@ export function GameScreen({
         </box>
       ) : null}
 
+      {/* Floating Config Reload Warning Callout */}
+      {hasConfigError && configNotice ? (
+        <box
+          flexShrink={0}
+          flexDirection="column"
+          marginTop={hasConnectionWarning || stoppedState || humanPrompt ? 1 : 0}
+          backgroundColor={theme.accentTint.amber}
+          border={["left"]}
+          borderColor={theme.accent.amber}
+          customBorderChars={THICK_RAIL_CHARS}
+          paddingLeft={1}
+          paddingRight={2}
+        >
+          <text>
+            <span bg={theme.accent.amber} fg={theme.ink.inverse}>
+              <strong>{` ${GLYPH.warn} 配置热重载失败 `}</strong>
+            </span>
+            <span fg={theme.ink.primary}>{`  ${configNotice.message}`}</span>
+          </text>
+        </box>
+      ) : null}
+
       {/* Floating Human Action Dock strictly confined to main column with drag-to-resize handle */}
       {humanPrompt ? (
         <>
@@ -797,6 +854,29 @@ export function GameScreen({
           </span>
         </text>
         <text>
+          {configNotice ? (
+            <>
+              <span
+                bg={
+                  configNotice.level === "error"
+                    ? theme.accentTint.amber
+                    : theme.accentTint.sage
+                }
+                fg={
+                  configNotice.level === "error"
+                    ? theme.accent.amber
+                    : theme.accent.sage
+                }
+              >
+                <strong>
+                  {configNotice.level === "error"
+                    ? ` ${GLYPH.warn} ${configNotice.shortLabel} `
+                    : ` ${GLYPH.reload} ${configNotice.shortLabel} `}
+                </strong>
+              </span>
+              <span>{"  "}</span>
+            </>
+          ) : null}
           <span fg={theme.ink.secondary}>
             {config.mode === "spectator"
               ? "上帝观战"
@@ -847,6 +927,7 @@ export function GameScreen({
           { key: "d", label: "明细" },
           { key: "c", label: "主题" },
           { key: "n", label: "昼夜" },
+          { key: "r", label: "重载" },
           { key: "q", label: "返回" },
         ]}
         right={
