@@ -147,6 +147,7 @@ export const GameEventSchema = z.discriminatedUnion("type", [
     outcome: z.enum(["exile", "pk", "peaceful"]),
     exiledSeat: SeatIdSchema.optional(),
     pkCandidates: z.array(SeatIdSchema).optional(),
+    requiredVotes: z.number().int().positive().optional(),
   }),
   z.object({
     ...BaseEventFields,

@@ -339,6 +339,12 @@ export function formatEvent(
       } else if (event.outcome === "pk" && event.pkCandidates) {
         outcomeStr = `平票进入 PK：${event.pkCandidates.map((s) => `${s}号`).join("、")}`;
       }
+      const parts: string[] = [];
+      if (tallyStr) parts.push(tallyStr);
+      if (event.outcome === "peaceful" && event.requiredVotes !== undefined) {
+        parts.push(`需 ≥${event.requiredVotes} 票`);
+      }
+      const suffix = parts.length > 0 ? `（${parts.join(" · ")}）` : "";
       return {
         seq: event.seq,
         day: event.day,
@@ -347,7 +353,7 @@ export function formatEvent(
         tag: "计票结果",
         tagColor: theme.accent.gold,
         tagBg: theme.accentTint.gold,
-        body: `${outcomeStr}${tallyStr ? `（${tallyStr}）` : ""}`,
+        body: `${outcomeStr}${suffix}`,
         bodyColor: theme.ink.primary,
       };
     }

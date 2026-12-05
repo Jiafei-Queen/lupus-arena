@@ -332,6 +332,132 @@ describe("@lupus/core FSM & Rules", () => {
     expect(res.state.phase).toBe("Night_WolfChat");
   });
 
+  it("enforces half-vote threshold for exile while sending ties to PK", () => {
+    const fixedRoles: Role[] = [
+      "werewolf",
+      "werewolf",
+      "seer",
+      "witch",
+      "villager",
+      "villager",
+    ];
+
+    const setupDay1Vote = (killTarget: number | null) => {
+      let res = createGame({
+        presetId: "6p-standard",
+        players: makePlayers(6),
+        fixedRoles,
+        seed: 11,
+      });
+      res = step(res.state, { seat: 1, action: { tool: "wolf_chat", message: "刀5" } });
+      res = step(res.state, { seat: 2, action: { tool: "wolf_chat", message: "刀5" } });
+      res = step(res.state, { seat: 1, action: { tool: "wolf_kill", target: 5 } });
+      res = step(res.state, { seat: 2, action: { tool: "wolf_kill", target: 5 } });
+      res = step(res.state, { seat: 3, action: { tool: "seer_check", target: 1 } });
+      if (killTarget === null) {
+        res = step(res.state, { seat: 4, action: { tool: "witch_act", decision: "save" } });
+        for (const seat of [1, 2, 3, 4, 5, 6]) {
+          res = step(res.state, { seat, action: { tool: "day_speak", message: "发言" } });
+        }
+      } else {
+        res = step(res.state, { seat: 4, action: { tool: "witch_act", decision: "pass" } });
+        res = step(res.state, { seat: 5, action: { tool: "last_words", message: "遗言" } });
+        for (const seat of [1, 2, 3, 4, 6]) {
+          res = step(res.state, { seat, action: { tool: "day_speak", message: "发言" } });
+        }
+      }
+      expect(res.state.phase).toBe("Day_Vote");
+      return res;
+    };
+
+    // Case 1: 6 alive (required >= 3), unique top gets 2 votes -> peaceful day
+    {
+      let res = setupDay1Vote(null);
+      res = step(res.state, { seat: 1, action: { tool: "cast_vote", target: 3 } });
+      res = step(res.state, { seat: 2, action: { tool: "cast_vote", target: 3 } });
+      res = step(res.state, { seat: 3, action: { tool: "cast_vote", target: 1 } });
+      res = step(res.state, { seat: 4, action: { tool: "cast_vote", target: null } });
+      res = step(res.state, { seat: 5, action: { tool: "cast_vote", target: null } });
+      res = step(res.state, { seat: 6, action: { tool: "cast_vote", target: null } });
+
+      const voteResult = res.events.find((e) => e.type === "vote_result");
+      expect(voteResult?.type).toBe("vote_result");
+      if (voteResult?.type === "vote_result") {
+        expect(voteResult.outcome).toBe("peaceful");
+        expect(voteResult.requiredVotes).toBe(3);
+      }
+      expect(res.state.day).toBe(2);
+      expect(res.state.phase).toBe("Night_WolfChat");
+    }
+
+    // Case 2: 6 alive, 3-3 tie -> PK (4 voters, required >= 2); 1 vote in PK -> peaceful
+    {
+      let res = setupDay1Vote(null);
+      res = step(res.state, { seat: 1, action: { tool: "cast_vote", target: 3 } });
+      res = step(res.state, { seat: 2, action: { tool: "cast_vote", target: 3 } });
+      res = step(res.state, { seat: 5, action: { tool: "cast_vote", target: 3 } });
+      res = step(res.state, { seat: 3, action: { tool: "cast_vote", target: 1 } });
+      res = step(res.state, { seat: 4, action: { tool: "cast_vote", target: 1 } });
+      res = step(res.state, { seat: 6, action: { tool: "cast_vote", target: 1 } });
+
+      expect(res.state.phase).toBe("Day_PK_Discuss");
+      res = step(res.state, { seat: 1, action: { tool: "day_speak", message: "PK1" } });
+      res = step(res.state, { seat: 3, action: { tool: "day_speak", message: "PK3" } });
+      expect(res.state.phase).toBe("Day_PK_Vote");
+
+      // 4 voters (2, 4, 5, 6), required >= 2; only 1 vote -> peaceful
+      res = step(res.state, { seat: 2, action: { tool: "cast_vote", target: 3 } });
+      res = step(res.state, { seat: 4, action: { tool: "cast_vote", target: null } });
+      res = step(res.state, { seat: 5, action: { tool: "cast_vote", target: null } });
+      res = step(res.state, { seat: 6, action: { tool: "cast_vote", target: null } });
+
+      const pkResult = res.events.find((e) => e.type === "vote_result");
+      if (pkResult?.type === "vote_result") {
+        expect(pkResult.outcome).toBe("peaceful");
+        expect(pkResult.requiredVotes).toBe(2);
+      }
+      expect(res.state.day).toBe(2);
+      expect(res.state.phase).toBe("Night_WolfChat");
+    }
+
+    // Case 3: 6 alive (required >= 3), unique top gets exactly 3 votes -> exiled
+    {
+      let res = setupDay1Vote(null);
+      res = step(res.state, { seat: 1, action: { tool: "cast_vote", target: 3 } });
+      res = step(res.state, { seat: 2, action: { tool: "cast_vote", target: 3 } });
+      res = step(res.state, { seat: 3, action: { tool: "cast_vote", target: 1 } });
+      res = step(res.state, { seat: 4, action: { tool: "cast_vote", target: 1 } });
+      res = step(res.state, { seat: 5, action: { tool: "cast_vote", target: 1 } });
+      res = step(res.state, { seat: 6, action: { tool: "cast_vote", target: null } });
+
+      const voteResult = res.events.find((e) => e.type === "vote_result");
+      if (voteResult?.type === "vote_result") {
+        expect(voteResult.outcome).toBe("exile");
+        expect(voteResult.exiledSeat).toBe(1);
+        expect(voteResult.requiredVotes).toBe(3);
+      }
+      expect(res.state.phase).toBe("Day_LastWords");
+    }
+
+    // Case 4: 5 alive (required >= 3), unique top gets 2 votes -> peaceful day
+    {
+      let res = setupDay1Vote(5);
+      res = step(res.state, { seat: 1, action: { tool: "cast_vote", target: 3 } });
+      res = step(res.state, { seat: 2, action: { tool: "cast_vote", target: 3 } });
+      res = step(res.state, { seat: 3, action: { tool: "cast_vote", target: 1 } });
+      res = step(res.state, { seat: 4, action: { tool: "cast_vote", target: 2 } });
+      res = step(res.state, { seat: 6, action: { tool: "cast_vote", target: 4 } });
+
+      const voteResult = res.events.find((e) => e.type === "vote_result");
+      if (voteResult?.type === "vote_result") {
+        expect(voteResult.outcome).toBe("peaceful");
+        expect(voteResult.requiredVotes).toBe(3);
+      }
+      expect(res.state.day).toBe(2);
+      expect(res.state.phase).toBe("Night_WolfChat");
+    }
+  });
+
   it("strictly enforces view projection and information isolation", () => {
     const fixedRoles: Role[] = [
       "werewolf",

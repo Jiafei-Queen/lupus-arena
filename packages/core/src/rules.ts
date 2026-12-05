@@ -266,11 +266,19 @@ export function getPendingStep(state: GodState): PendingStep | null {
     case "Day_Vote":
     case "Day_PK_Vote": {
       const isPK = state.phase === "Day_PK_Vote";
-      const voters = getDayVoters(state).filter(
+      const allVoters = getDayVoters(state);
+      const voters = allVoters.filter(
         (seat) => state.dayState.votes[String(seat)] === undefined,
       );
       if (voters.length === 0) return null;
       const legalTargets = isPK ? [...state.dayState.pkCandidates] : aliveIds;
+      const requiredVotes = Math.ceil(allVoters.length / 2);
+      const thresholdNote = state.preset.dayVoteRequireHalf
+        ? `（当前 ${allVoters.length} 人投票，需达到 ≥${requiredVotes} 票方可放逐，否则平安日）`
+        : "";
+      const promptHint = isPK
+        ? `第 ${state.day} 天 PK 投票：请从平票候选人 [${legalTargets.join(", ")}] 中投票放逐一人，或传 null 弃票${thresholdNote}。`
+        : `第 ${state.day} 天放逐投票：请从存活玩家中选择一人投票放逐，或传 null 弃票${thresholdNote}。`;
       return {
         mode: "concurrent",
         phase: state.phase,
@@ -280,9 +288,7 @@ export function getPendingStep(state: GodState): PendingStep | null {
           tool: "cast_vote",
           legalTargets,
           allowNullTarget: true,
-          promptHint: isPK
-            ? `第 ${state.day} 天 PK 投票：请从平票候选人 [${legalTargets.join(", ")}] 中投票放逐一人，或传 null 弃票。`
-            : `第 ${state.day} 天放逐投票：请从存活玩家中选择一人投票放逐，或传 null 弃票。`,
+          promptHint,
         })),
       };
     }

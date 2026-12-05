@@ -380,6 +380,9 @@ function resolveDayVotes(
   }
   topCandidates.sort((a, b) => a - b);
 
+  const requireHalf = state.preset.dayVoteRequireHalf;
+  const requiredVotes = requireHalf ? Math.ceil(voters.length / 2) : undefined;
+
   // All abstained
   if (maxVotes === 0 || topCandidates.length === 0) {
     emitEvent(
@@ -392,6 +395,7 @@ function resolveDayVotes(
         votes: votesList,
         tally,
         outcome: "peaceful",
+        ...(requiredVotes !== undefined ? { requiredVotes } : {}),
       },
       timestamp,
     );
@@ -413,6 +417,7 @@ function resolveDayVotes(
           tally,
           outcome: "pk",
           pkCandidates: topCandidates,
+          ...(requiredVotes !== undefined ? { requiredVotes } : {}),
         },
         timestamp,
       );
@@ -437,6 +442,7 @@ function resolveDayVotes(
         votes: votesList,
         tally,
         outcome: "peaceful",
+        ...(requiredVotes !== undefined ? { requiredVotes } : {}),
       },
       timestamp,
     );
@@ -444,7 +450,27 @@ function resolveDayVotes(
     return;
   }
 
-  // Unique top candidate -> exiled
+  // Unique top candidate did not reach half of voters -> peaceful day
+  if (requireHalf && maxVotes < requiredVotes!) {
+    emitEvent(
+      state,
+      emitted,
+      { scope: "public" },
+      {
+        type: "vote_result",
+        isPK,
+        votes: votesList,
+        tally,
+        outcome: "peaceful",
+        requiredVotes,
+      },
+      timestamp,
+    );
+    startNight(state, emitted, state.day + 1, timestamp);
+    return;
+  }
+
+  // Unique top candidate (and meets half-vote threshold when required) -> exiled
   const exiledSeat = topCandidates[0]!;
   state.dayState.exiledSeat = exiledSeat;
   const seatObj = getSeat(state, exiledSeat)!;
@@ -463,6 +489,7 @@ function resolveDayVotes(
       tally,
       outcome: "exile",
       exiledSeat,
+      ...(requiredVotes !== undefined ? { requiredVotes } : {}),
     },
     timestamp,
   );

@@ -5,6 +5,7 @@ export interface PresetConfig {
   name: string;
   roles: Role[];
   winCondition: "side_elimination" | "side_or_parity";
+  dayVoteRequireHalf: boolean;
   witchCanSelfSaveNight1: boolean;
   witchCanDoubleAct: boolean;
   night1HasLastWords: boolean;
@@ -18,6 +19,7 @@ export const PRESETS: Record<PresetId, PresetConfig> = {
     name: "6人标准局 (预女)",
     roles: ["werewolf", "werewolf", "seer", "witch", "villager", "villager"],
     winCondition: "side_or_parity",
+    dayVoteRequireHalf: true,
     witchCanSelfSaveNight1: true,
     witchCanDoubleAct: false,
     night1HasLastWords: true,
@@ -39,6 +41,7 @@ export const PRESETS: Record<PresetId, PresetConfig> = {
       "villager",
     ],
     winCondition: "side_elimination",
+    dayVoteRequireHalf: true,
     witchCanSelfSaveNight1: true,
     witchCanDoubleAct: false,
     night1HasLastWords: true,

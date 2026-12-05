@@ -16,7 +16,7 @@ function describePresetRules(presetId: PlayerView["presetId"]): string {
       "- 胜利条件：好人需放逐/消灭所有狼人；狼人达成屠边（全神死或全民死）或存活狼数 >= 存活好人数即可获胜。",
       "- 女巫规则：拥有 1 瓶解药和 1 瓶毒药；首夜允许自救，后续夜晚不可自救；同夜不可同时使用双药。",
       "- 遗言规则：首夜死亡有遗言，白天放逐有遗言，后续夜晚死亡无遗言。",
-      "- 平票规则：白天投票最高票平票进入 1 轮 PK 发言与再次投票，再平票则平安日。",
+      "- 投票规则：白天放逐投票需得票达到投票人数的一半及以上（如 6 人需 ≥3 票、5 人需 ≥3 票）方可放逐，未达半数则平安日；最高票平票进入 1 轮 PK 发言与再次投票（PK 轮同样需达到投票人数一半，再平票则平安日）。",
     ].join("\n");
   }
 
@@ -26,7 +26,7 @@ function describePresetRules(presetId: PlayerView["presetId"]): string {
     "- 女巫规则：拥有 1 瓶解药和 1 瓶毒药；首夜允许自救，后续夜晚不可自救；同夜不可同时使用双药。",
     "- 猎人规则：被狼人刀死或白天被放逐时可开枪带走一名存活玩家（或弃枪）；被女巫毒死不可开枪。",
     "- 遗言规则：首夜死亡有遗言，白天放逐有遗言，后续夜晚死亡无遗言。",
-    "- 平票规则：白天投票最高票平票进入 1 轮 PK 发言与再次投票，再平票则平安日。",
+    "- 投票规则：白天放逐投票需得票达到投票人数的一半及以上（如 6 人需 ≥3 票、5 人需 ≥3 票）方可放逐，未达半数则平安日；最高票平票进入 1 轮 PK 发言与再次投票（PK 轮同样需达到投票人数一半，再平票则平安日）。",
   ].join("\n");
 }
 
@@ -134,7 +134,11 @@ function formatExternalEvent(event: GameEvent, selfSeat: number): string | null 
       if (event.outcome === "pk" && event.pkCandidates) {
         return `[第${event.day}天 ${label}] 票型：${detail}。结果：${event.pkCandidates.map((s) => `${s}号`).join("、")}平票，进入 PK 环节。`;
       }
-      return `[第${event.day}天 ${label}] 票型：${detail}。结果：平安日，无人被放逐。`;
+      const thresholdHint =
+        event.requiredVotes !== undefined
+          ? `（需达到 ≥${event.requiredVotes} 票）`
+          : "";
+      return `[第${event.day}天 ${label}] 票型：${detail}。结果：平安日，无人被放逐${thresholdHint}。`;
     }
     case "game_over":
       return `[系统] 游戏结束！获胜方：${event.winner === "werewolves" ? "狼人阵营" : "好人阵营"}（${event.reason}）。`;
