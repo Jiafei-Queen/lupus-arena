@@ -7,6 +7,7 @@ import {
   type GameLaunchConfig,
   type LineupProfile,
 } from "../config.ts";
+import { GLYPH, THEME_IDS, useTheme } from "../theme.ts";
 
 interface LobbyProps {
   profiles: LineupProfile[];
@@ -23,6 +24,7 @@ type MenuRow =
   | "mode"
   | "humanSeat"
   | "profile"
+  | "theme"
   | "saveReplay"
   | "start"
   | "replay";
@@ -34,6 +36,7 @@ export function Lobby({
   onOpenReplay,
   onQuit,
 }: LobbyProps) {
+  const { theme, themeId, cycleTheme } = useTheme();
   const [presetId, setPresetId] = useState<PresetId>(initialConfig.presetId);
   const [mode, setMode] = useState<"spectator" | "human">(initialConfig.mode);
   const [humanSeat, setHumanSeat] = useState<number>(initialConfig.humanSeat);
@@ -48,12 +51,14 @@ export function Lobby({
   const seatCount = PRESETS[presetId].roles.length;
   const clampedHumanSeat = Math.min(humanSeat, seatCount);
   const selectedProfile = profiles[profileIndex] ?? profiles[0]!;
+  const themeIndex = THEME_IDS.indexOf(themeId) + 1;
 
   const rows: MenuRow[] = [
     "preset",
     "mode",
     ...(mode === "human" ? (["humanSeat"] as const) : []),
     "profile",
+    "theme",
     "saveReplay",
     "start",
     ...(replays.length > 0 ? (["replay"] as const) : []),
@@ -81,6 +86,9 @@ export function Lobby({
       case "profile":
         setProfileIndex((i) => (i + dir + profiles.length) % profiles.length);
         break;
+      case "theme":
+        cycleTheme(dir);
+        break;
       case "saveReplay":
         setSaveReplay((v) => !v);
         break;
@@ -93,6 +101,10 @@ export function Lobby({
   useKeyboard((key) => {
     if (key.name === "q" || key.name === "escape") {
       onQuit();
+      return;
+    }
+    if (key.name === "c") {
+      cycleTheme(1);
       return;
     }
     if (key.name === "up" || key.name === "k") {
@@ -139,14 +151,16 @@ export function Lobby({
         height={1}
         paddingLeft={1}
         paddingRight={1}
-        backgroundColor={selected ? "#292e42" : undefined}
+        backgroundColor={selected ? theme.bg.elevated : undefined}
       >
-        <text fg={selected ? "#7aa2f7" : "#565f89"}>{selected ? "▸ " : "  "}</text>
-        <text fg={selected ? "#c0caf5" : "#a9b1d6"} width={12}>
+        <text fg={selected ? theme.border.focus : theme.bg.panel}>
+          {selected ? `${GLYPH.bar} ` : "  "}
+        </text>
+        <text fg={selected ? theme.ink.primary : theme.ink.muted} width={12}>
           {label}
         </text>
-        <text fg={selected ? "#e0af68" : "#7dcfff"}>{value}</text>
-        {hint ? <text fg="#565f89">{` (${hint})`}</text> : null}
+        <text fg={selected ? theme.accent.gold : theme.ink.primary}>{value}</text>
+        {hint ? <text fg={theme.ink.muted}>{`  ${hint}`}</text> : null}
       </box>
     );
   };
@@ -158,110 +172,163 @@ export function Lobby({
       flexDirection="column"
       width="100%"
       height="100%"
-      backgroundColor="#1a1b26"
-      paddingLeft={1}
-      paddingRight={1}
+      backgroundColor={theme.bg.canvas}
     >
+      {/* Centered Main Stage */}
       <box
-        border
-        borderStyle="rounded"
-        borderColor="#7aa2f7"
-        flexShrink={0}
-        paddingLeft={1}
-        paddingRight={1}
-        flexDirection="column"
-      >
-        <text fg="#7aa2f7">
-          <strong>🐺 LUPUS</strong>
-          <span fg="#a9b1d6"> — TUI-First AI Werewolf Arena</span>
-        </text>
-        <text fg="#565f89">
-          全量 Append-Only 上下文 · 单工具约束 · 支持纯 AI 观战与玩家下场
-        </text>
-      </box>
-
-      <box
-        border
-        borderColor="#414868"
-        title="对局配置"
-        paddingLeft={1}
-        paddingRight={1}
-        paddingTop={1}
-        flexDirection="column"
         flexGrow={1}
+        flexDirection="column"
+        alignItems="center"
+        justifyContent="center"
+        paddingLeft={2}
+        paddingRight={2}
       >
-        {renderRow(
-          "preset",
-          "预设规则",
-          `${preset.name}`,
-          preset.winCondition === "side_or_parity" ? "屠边/平票胜" : "屠边局",
-        )}
-        {renderRow(
-          "mode",
-          "游玩模式",
-          mode === "spectator" ? "纯 AI 观战 (上帝视角)" : "玩家下场 (沉浸视角)",
-        )}
-        {mode === "human"
-          ? renderRow(
-              "humanSeat",
-              "玩家座位",
-              `${clampedHumanSeat} 号位`,
-              `1~${seatCount}`,
-            )
-          : null}
-        {renderRow("profile", "AI 阵容", selectedProfile.name)}
-        <box flexShrink={0} height={1} paddingLeft={15}>
-          <text fg="#565f89">{selectedProfile.description}</text>
-        </box>
-        {renderRow(
-          "saveReplay",
-          "录像保存",
-          saveReplay ? "开启 (./replays/*.jsonl)" : "关闭 (仅内存)",
-        )}
-
-        <box marginTop={1} flexShrink={0} flexDirection="column">
-          <box
-            height={1}
-            paddingLeft={1}
-            paddingRight={1}
-            backgroundColor={activeRow === "start" ? "#2e3c64" : undefined}
-          >
-            <text fg={activeRow === "start" ? "#9ece6a" : "#73daca"}>
-              <strong>{activeRow === "start" ? "▸ [ 开始对局 ]" : "  [ 开始对局 ]"}</strong>
+        <box flexDirection="column" width="100%" maxWidth={68}>
+          {/* Wordmark */}
+          <box flexDirection="column" flexShrink={0} marginBottom={1} paddingLeft={1}>
+            <text>
+              <span fg={theme.accent.gold}>
+                <strong>L U P U S</strong>
+              </span>
+              <span fg={theme.ink.muted}>{"   AI 狼人杀对局终端"}</span>
+            </text>
+            <text fg={theme.ink.faint}>
+              全量上下文对话，单工具行动约束，支持纯 AI 观战与玩家下场
             </text>
           </box>
 
-          {replays.length > 0 ? (
-            <box
-              height={1}
-              paddingLeft={1}
-              paddingRight={1}
-              backgroundColor={activeRow === "replay" ? "#2e3c64" : undefined}
-            >
-              <text fg={activeRow === "replay" ? "#bb9af7" : "#a9b1d6"}>
-                {activeRow === "replay"
-                  ? `▸ [ 打开最近回放: ${replays[0]!.name} ]`
-                  : `  [ 打开最近回放: ${replays[0]!.name} ]`}
-              </text>
+          {/* Config Surface */}
+          <box
+            backgroundColor={theme.bg.panel}
+            border={["left"]}
+            borderColor={theme.border.strong}
+            paddingLeft={1}
+            paddingRight={2}
+            paddingTop={1}
+            paddingBottom={1}
+            flexDirection="column"
+            flexShrink={0}
+          >
+            {renderRow(
+              "preset",
+              "预设规则",
+              preset.name,
+              preset.winCondition === "side_or_parity" ? "屠边或平票" : "屠边局",
+            )}
+            {renderRow(
+              "mode",
+              "游玩模式",
+              mode === "spectator" ? "纯 AI 观战（上帝视角）" : "玩家下场（沉浸视角）",
+            )}
+            {mode === "human"
+              ? renderRow(
+                  "humanSeat",
+                  "玩家座位",
+                  `${clampedHumanSeat} 号位`,
+                  `1–${seatCount}`,
+                )
+              : null}
+            {renderRow("profile", "AI 阵容", selectedProfile.name)}
+            <box flexShrink={0} height={1} paddingLeft={15}>
+              <text fg={theme.ink.muted}>{selectedProfile.description}</text>
             </box>
-          ) : null}
+            {renderRow(
+              "theme",
+              "主题配色",
+              theme.name,
+              `${themeIndex}/${THEME_IDS.length}`,
+            )}
+            {renderRow(
+              "saveReplay",
+              "保存回放",
+              saveReplay ? "开启" : "关闭",
+              saveReplay ? "./replays/*.jsonl" : "仅内存",
+            )}
+
+            {/* Actions */}
+            <box
+              marginTop={1}
+              paddingTop={1}
+              border={["top"]}
+              borderColor={theme.border.subtle}
+              flexShrink={0}
+              flexDirection="column"
+            >
+              <box
+                height={1}
+                paddingLeft={1}
+                paddingRight={1}
+                backgroundColor={
+                  activeRow === "start" ? theme.accent.gold : undefined
+                }
+              >
+                <text
+                  fg={
+                    activeRow === "start" ? theme.ink.inverse : theme.accent.gold
+                  }
+                >
+                  <strong>
+                    {activeRow === "start" ? `${GLYPH.selected} 开始对局` : "  开始对局"}
+                  </strong>
+                </text>
+              </box>
+
+              {replays.length > 0 ? (
+                <box
+                  height={1}
+                  paddingLeft={1}
+                  paddingRight={1}
+                  backgroundColor={
+                    activeRow === "replay" ? theme.bg.elevated : undefined
+                  }
+                >
+                  <text
+                    fg={
+                      activeRow === "replay"
+                        ? theme.accent.plum
+                        : theme.ink.secondary
+                    }
+                  >
+                    {activeRow === "replay"
+                      ? `${GLYPH.bar} 打开最近回放  ${replays[0]!.name}`
+                      : `  打开最近回放  ${replays[0]!.name}`}
+                  </text>
+                </box>
+              ) : null}
+            </box>
+          </box>
         </box>
       </box>
 
+      {/* Bottom Keybind Strip */}
       <box
-        border
-        borderColor="#414868"
         flexShrink={0}
-        paddingLeft={1}
-        paddingRight={1}
-        flexDirection="column"
+        height={2}
+        backgroundColor={theme.bg.panel}
+        border={["top"]}
+        borderColor={theme.border.subtle}
+        paddingLeft={2}
+        paddingRight={2}
+        flexDirection="row"
+        justifyContent="space-between"
+        alignItems="center"
       >
-        <text fg="#a9b1d6">
-          {`↑/↓ 选择 · ←/→ 切换 · Enter 确认 · q 退出  |  ${
-            profiles.length > 1
-              ? `已检测 ${profiles.length - 1} 个模型`
-              : "配置 API Key 环境变量可启用真实模型"
-          }`}
+        <text>
+          <span fg={theme.ink.primary}>↑↓</span>
+          <span fg={theme.ink.muted}> 选择   </span>
+          <span fg={theme.ink.primary}>←→</span>
+          <span fg={theme.ink.muted}> 切换   </span>
+          <span fg={theme.ink.primary}>c</span>
+          <span fg={theme.ink.muted}> 主题   </span>
+          <span fg={theme.ink.primary}>Enter</span>
+          <span fg={theme.ink.muted}> 确认   </span>
+          <span fg={theme.ink.primary}>q</span>
+          <span fg={theme.ink.muted}> 退出</span>
+        </text>
+        <text fg={theme.ink.muted}>
+          {profiles.length > 1
+            ? `已配置 ${profiles.length - 1} 套模型阵容`
+            : "配置 API Key 环境变量可启用真实模型"}
         </text>
       </box>
     </box>

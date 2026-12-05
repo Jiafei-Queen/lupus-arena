@@ -33,7 +33,8 @@ Environment variables (optional, for real LLMs):
 
 const renderer = await createCliRenderer({
   exitOnCtrlC: true,
-  useMouse: false,
+  useMouse: true,
+  enableMouseMovement: false,
 });
 createRoot(renderer).render(
   <App initialReplayPath={initialReplayPath} autoStartDemo={autoStartDemo} />,

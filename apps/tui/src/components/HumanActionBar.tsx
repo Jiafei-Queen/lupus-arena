@@ -3,6 +3,7 @@ import type { HumanPromptRequest } from "@lupus/runtime";
 import { useKeyboard } from "@opentui/react";
 import { useEffect, useMemo, useState } from "react";
 import { TOOL_LABELS } from "../format.ts";
+import { GLYPH, useTheme } from "../theme.ts";
 
 interface HumanActionBarProps {
   request: HumanPromptRequest;
@@ -85,6 +86,7 @@ function buildOptions(request: HumanPromptRequest): ActionOption[] {
 }
 
 export function HumanActionBar({ request }: HumanActionBarProps) {
+  const { theme } = useTheme();
   const pending = request.view.pendingAction;
   const isTextTool =
     pending?.tool === "day_speak" ||
@@ -128,7 +130,6 @@ export function HumanActionBar({ request }: HumanActionBarProps) {
       if (chosen) submitAction(chosen.action);
       return;
     }
-    // Quick numeric selection for seat targets (1-9) or 0 for null/pass
     if (key.name && /^[0-9]$/.test(key.name)) {
       const num = Number(key.name);
       if (num === 0) {
@@ -151,27 +152,33 @@ export function HumanActionBar({ request }: HumanActionBarProps) {
 
   if (!pending) return null;
 
-  const toolTitle = `轮到你行动 · ${request.seat}号 · ${TOOL_LABELS[pending.tool]}`;
-
   return (
     <box
-      border
-      borderColor="#e0af68"
-      title={toolTitle}
+      flexShrink={0}
       flexDirection="column"
-      paddingLeft={1}
-      paddingRight={1}
-      backgroundColor="#24283b"
+      backgroundColor={theme.bg.surface}
+      border={["top"]}
+      borderColor={theme.accent.gold}
+      paddingLeft={2}
+      paddingRight={2}
+      paddingTop={1}
+      paddingBottom={1}
     >
-      <text fg="#a9b1d6">{pending.promptHint}</text>
+      <text>
+        <span fg={theme.accent.gold}>
+          <strong>{`${GLYPH.target} 轮到你行动`}</strong>
+        </span>
+        <span fg={theme.ink.muted}>{`  ${request.seat}号  ${TOOL_LABELS[pending.tool]}`}</span>
+      </text>
+      <text fg={theme.ink.secondary}>{pending.promptHint}</text>
 
       {isTextTool ? (
-        <box flexDirection="row" alignItems="center" gap={1} height={1}>
-          <text fg="#e0af68">▸</text>
+        <box flexDirection="row" alignItems="center" gap={1} height={1} marginTop={1}>
+          <text fg={theme.accent.gold}>{GLYPH.selected}</text>
           <input
             focused
             value={textValue}
-            placeholder="输入你的发言内容后按 Enter 提交..."
+            placeholder="输入发言内容，按 Enter 提交..."
             style={{ flexGrow: 1 }}
             onInput={setTextValue}
             onSubmit={(val) => {
@@ -191,7 +198,7 @@ export function HumanActionBar({ request }: HumanActionBarProps) {
           />
         </box>
       ) : (
-        <box flexDirection="row" gap={1} flexWrap="wrap">
+        <box flexDirection="row" gap={1} flexWrap="wrap" marginTop={1}>
           {options.map((opt, idx) => {
             const active = idx === selectedIdx;
             return (
@@ -199,19 +206,21 @@ export function HumanActionBar({ request }: HumanActionBarProps) {
                 key={`${opt.label}-${idx}`}
                 paddingLeft={1}
                 paddingRight={1}
-                backgroundColor={active ? "#7aa2f7" : "#292e42"}
+                backgroundColor={active ? theme.accent.gold : theme.bg.elevated}
               >
-                <text fg={active ? "#1a1b26" : "#c0caf5"}>
-                  {active ? `▸ ${opt.label}` : opt.label}
+                <text fg={active ? theme.ink.inverse : theme.ink.primary}>
+                  {active ? `${GLYPH.selected} ${opt.label}` : opt.label}
                 </text>
               </box>
             );
           })}
-          <text fg="#565f89">  (←/→ 切换 · Enter 确认)</text>
+          <text fg={theme.ink.muted}>{"  ←→ 切换   Enter 确认"}</text>
         </box>
       )}
 
-      {errorMsg ? <text fg="#f7768e">{`错误：${errorMsg}`}</text> : null}
+      {errorMsg ? (
+        <text fg={theme.accent.crimson}>{`${GLYPH.warn} ${errorMsg}`}</text>
+      ) : null}
     </box>
   );
 }

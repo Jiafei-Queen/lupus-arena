@@ -1,7 +1,12 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { PresetId, SeatId } from "@lupus/protocol";
-import type { AgentModelConfig, ProviderKind } from "@lupus/runtime";
+import type {
+  AgentModelConfig,
+  ProviderKind,
+  ProviderOptionsMap,
+  ReasoningEffort,
+} from "@lupus/runtime";
 
 export interface SeatModelSpec {
   label: string;
@@ -30,92 +35,228 @@ export interface GameLaunchConfig {
   seed?: number;
 }
 
+interface RequestParamsConfig {
+  temperature?: number;
+  temp?: number;
+  topP?: number;
+  top_p?: number;
+  topK?: number;
+  top_k?: number;
+  maxTokens?: number;
+  max_tokens?: number;
+  presencePenalty?: number;
+  presence_penalty?: number;
+  frequencyPenalty?: number;
+  frequency_penalty?: number;
+  seed?: number;
+  stopSequences?: string[];
+  stop?: string[];
+  reasoningEffort?: ReasoningEffort;
+  reasoning_effort?: ReasoningEffort;
+  headers?: Record<string, string>;
+  extraBody?: Record<string, unknown>;
+  extra_body?: Record<string, unknown>;
+  body?: Record<string, unknown>;
+  providerOptions?: ProviderOptionsMap;
+}
+
+interface CustomModelEntry extends RequestParamsConfig {
+  label?: string;
+  provider: ProviderKind;
+  modelId: string;
+  apiKey?: string;
+  baseURL?: string;
+  persona?: string;
+}
+
 interface CustomConfigFile {
-  profiles?: Array<{
-    id: string;
-    name: string;
-    description?: string;
-    models: Array<{
-      label?: string;
-      provider: ProviderKind;
-      modelId: string;
-      apiKey?: string;
-      baseURL?: string;
-      temperature?: number;
-      maxTokens?: number;
-      useResponsesApi?: boolean;
-      persona?: string;
-    }>;
-  }>;
+  theme?: string;
+  defaults?: RequestParamsConfig;
+  profiles?: Array<
+    RequestParamsConfig & {
+      id: string;
+      name: string;
+      description?: string;
+      models: CustomModelEntry[];
+    }
+  >;
+}
+
+function parseOptionalNumber(val: string | undefined): number | undefined {
+  if (!val) return undefined;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+function parseEnvJsonObject(
+  raw: string | undefined,
+): Record<string, unknown> | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Ignore malformed JSON env var
+  }
+  return undefined;
+}
+
+function parseEnvHeaders(): Record<string, string> | undefined {
+  const obj = parseEnvJsonObject(process.env.LUPUS_HEADERS);
+  if (!obj) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (typeof v === "string") out[k] = v;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function getEnvRequestDefaults(): Partial<AgentModelConfig> {
+  return {
+    temperature: parseOptionalNumber(
+      process.env.LUPUS_TEMPERATURE ?? process.env.LUPUS_TEMP,
+    ),
+    topP: parseOptionalNumber(process.env.LUPUS_TOP_P),
+    topK: parseOptionalNumber(process.env.LUPUS_TOP_K),
+    maxTokens: parseOptionalNumber(process.env.LUPUS_MAX_TOKENS),
+    presencePenalty: parseOptionalNumber(process.env.LUPUS_PRESENCE_PENALTY),
+    frequencyPenalty: parseOptionalNumber(process.env.LUPUS_FREQUENCY_PENALTY),
+    seed: parseOptionalNumber(process.env.LUPUS_SEED),
+    reasoningEffort: (process.env.LUPUS_REASONING_EFFORT || undefined) as
+      | ReasoningEffort
+      | undefined,
+    headers: parseEnvHeaders(),
+    extraBody: parseEnvJsonObject(process.env.LUPUS_EXTRA_BODY),
+  };
+}
+
+function mergeRequestParams(
+  ...layers: Array<RequestParamsConfig | Partial<AgentModelConfig> | undefined>
+): Partial<AgentModelConfig> {
+  const result: Partial<AgentModelConfig> = {};
+  let mergedHeaders: Record<string, string> = {};
+  let mergedExtraBody: Record<string, unknown> = {};
+  let mergedProviderOptions: ProviderOptionsMap = {};
+
+  for (const layer of layers) {
+    if (!layer) continue;
+    const l = layer as RequestParamsConfig;
+    const temp = l.temperature ?? l.temp;
+    const topP = l.topP ?? l.top_p;
+    const topK = l.topK ?? l.top_k;
+    const maxTokens = l.maxTokens ?? l.max_tokens;
+    const presencePenalty = l.presencePenalty ?? l.presence_penalty;
+    const frequencyPenalty = l.frequencyPenalty ?? l.frequency_penalty;
+    const stopSequences = l.stopSequences ?? l.stop;
+    const reasoningEffort = l.reasoningEffort ?? l.reasoning_effort;
+    const extraBody = l.extraBody ?? l.extra_body ?? l.body;
+
+    if (temp !== undefined) result.temperature = temp;
+    if (topP !== undefined) result.topP = topP;
+    if (topK !== undefined) result.topK = topK;
+    if (maxTokens !== undefined) result.maxTokens = maxTokens;
+    if (presencePenalty !== undefined) result.presencePenalty = presencePenalty;
+    if (frequencyPenalty !== undefined) result.frequencyPenalty = frequencyPenalty;
+    if (l.seed !== undefined) result.seed = l.seed;
+    if (stopSequences !== undefined) result.stopSequences = stopSequences;
+    if (reasoningEffort !== undefined) result.reasoningEffort = reasoningEffort;
+    if (l.headers) {
+      mergedHeaders = { ...mergedHeaders, ...l.headers };
+    }
+    if (extraBody) {
+      mergedExtraBody = { ...mergedExtraBody, ...extraBody };
+    }
+    if (l.providerOptions) {
+      for (const [k, v] of Object.entries(l.providerOptions)) {
+        mergedProviderOptions[k] = {
+          ...(mergedProviderOptions[k] ?? {}),
+          ...v,
+        };
+      }
+    }
+  }
+
+  if (Object.keys(mergedHeaders).length > 0) result.headers = mergedHeaders;
+  if (Object.keys(mergedExtraBody).length > 0) result.extraBody = mergedExtraBody;
+  if (Object.keys(mergedProviderOptions).length > 0) {
+    result.providerOptions = mergedProviderOptions;
+  }
+
+  return result;
 }
 
 const DEFAULT_ENV_MODELS: Array<{
   envKey: string;
   id: string;
   name: string;
-  spec: SeatModelSpec;
+  buildSpec: () => SeatModelSpec;
 }> = [
   {
     envKey: "OPENAI_API_KEY",
     id: "openai",
-    name: "OpenAI (gpt-4.1-mini)",
-    spec: {
-      label: "gpt-4.1-mini",
+    name: "OpenAI Responses (gpt-4.1-mini)",
+    buildSpec: () => ({
+      label: process.env.LUPUS_OPENAI_MODEL ?? "gpt-4.1-mini",
       modelConfig: {
         provider: "openai",
         modelId: process.env.LUPUS_OPENAI_MODEL ?? "gpt-4.1-mini",
-        useResponsesApi: true,
       },
-    },
+    }),
   },
   {
     envKey: "ANTHROPIC_API_KEY",
     id: "anthropic",
     name: "Anthropic (claude-sonnet-4)",
-    spec: {
-      label: "claude-sonnet-4",
+    buildSpec: () => ({
+      label: process.env.LUPUS_ANTHROPIC_MODEL ?? "claude-sonnet-4",
       modelConfig: {
         provider: "anthropic",
         modelId:
           process.env.LUPUS_ANTHROPIC_MODEL ?? "claude-sonnet-4-20250514",
       },
-    },
+    }),
   },
   {
     envKey: "GOOGLE_GENERATIVE_AI_API_KEY",
     id: "google",
     name: "Google (gemini-2.5-flash)",
-    spec: {
-      label: "gemini-2.5-flash",
+    buildSpec: () => ({
+      label: process.env.LUPUS_GOOGLE_MODEL ?? "gemini-2.5-flash",
       modelConfig: {
         provider: "google",
         modelId: process.env.LUPUS_GOOGLE_MODEL ?? "gemini-2.5-flash",
       },
-    },
+    }),
   },
   {
     envKey: "DEEPSEEK_API_KEY",
     id: "deepseek",
-    name: "DeepSeek (deepseek-chat)",
-    spec: {
-      label: "deepseek-chat",
+    name: "DeepSeek (openai-compatible)",
+    buildSpec: () => ({
+      label: process.env.LUPUS_DEEPSEEK_MODEL ?? "deepseek-chat",
       modelConfig: {
-        provider: "deepseek",
+        provider: "openai-compatible",
         modelId: process.env.LUPUS_DEEPSEEK_MODEL ?? "deepseek-chat",
+        baseURL: "https://api.deepseek.com/v1",
+        apiKey: process.env.DEEPSEEK_API_KEY,
       },
-    },
+    }),
   },
   {
     envKey: "OPENROUTER_API_KEY",
     id: "openrouter",
-    name: "OpenRouter (gpt-4o-mini)",
-    spec: {
-      label: "or/gpt-4o-mini",
+    name: "OpenRouter (openai-compatible)",
+    buildSpec: () => ({
+      label: process.env.LUPUS_OPENROUTER_MODEL ?? "openai/gpt-4o-mini",
       modelConfig: {
-        provider: "openrouter",
+        provider: "openai-compatible",
         modelId: process.env.LUPUS_OPENROUTER_MODEL ?? "openai/gpt-4o-mini",
+        baseURL: "https://openrouter.ai/api/v1",
+        apiKey: process.env.OPENROUTER_API_KEY,
       },
-    },
+    }),
   },
 ];
 
@@ -132,6 +273,8 @@ function loadCustomConfigProfiles(): LineupProfile[] {
     try {
       const raw = JSON.parse(readFileSync(filePath, "utf8")) as CustomConfigFile;
       if (!Array.isArray(raw.profiles)) continue;
+      const envDefaults = getEnvRequestDefaults();
+
       return raw.profiles
         .filter((p) => p.id && p.name && Array.isArray(p.models) && p.models.length > 0)
         .map((p) => ({
@@ -143,13 +286,11 @@ function loadCustomConfigProfiles(): LineupProfile[] {
             label: m.label ?? m.modelId,
             persona: m.persona,
             modelConfig: {
+              ...mergeRequestParams(envDefaults, raw.defaults, p, m),
               provider: m.provider,
               modelId: m.modelId,
               apiKey: m.apiKey,
               baseURL: m.baseURL,
-              temperature: m.temperature,
-              maxTokens: m.maxTokens,
-              useResponsesApi: m.useResponsesApi,
             },
           })),
         }));
@@ -173,6 +314,8 @@ export function discoverLineupProfiles(): LineupProfile[] {
   // Custom config profiles first (after demo)
   profiles.push(...loadCustomConfigProfiles());
 
+  const envDefaults = getEnvRequestDefaults();
+
   // Custom OpenAI-compatible env
   if (process.env.LUPUS_BASE_URL && process.env.LUPUS_MODEL) {
     profiles.push({
@@ -184,6 +327,7 @@ export function discoverLineupProfiles(): LineupProfile[] {
         {
           label: process.env.LUPUS_MODEL,
           modelConfig: {
+            ...envDefaults,
             provider: "openai-compatible",
             modelId: process.env.LUPUS_MODEL,
             baseURL: process.env.LUPUS_BASE_URL,
@@ -198,13 +342,21 @@ export function discoverLineupProfiles(): LineupProfile[] {
   const detectedSpecs: SeatModelSpec[] = [];
   for (const item of DEFAULT_ENV_MODELS) {
     if (process.env[item.envKey]) {
-      detectedSpecs.push(item.spec);
+      const baseSpec = item.buildSpec();
+      const specWithDefaults: SeatModelSpec = {
+        ...baseSpec,
+        modelConfig: {
+          ...envDefaults,
+          ...baseSpec.modelConfig,
+        },
+      };
+      detectedSpecs.push(specWithDefaults);
       profiles.push({
         id: item.id,
         name: item.name,
         description: `已检测到 ${item.envKey}`,
         mode: "ai",
-        models: [item.spec],
+        models: [specWithDefaults],
       });
     }
   }
@@ -220,6 +372,26 @@ export function discoverLineupProfiles(): LineupProfile[] {
   }
 
   return profiles;
+}
+
+export function discoverDefaultThemeName(): string | undefined {
+  if (process.env.LUPUS_THEME) {
+    return process.env.LUPUS_THEME;
+  }
+  const customConfigPath = resolve(process.cwd(), "lupus.config.json");
+  if (existsSync(customConfigPath)) {
+    try {
+      const parsed = JSON.parse(
+        readFileSync(customConfigPath, "utf8"),
+      ) as CustomConfigFile;
+      if (typeof parsed.theme === "string" && parsed.theme.trim()) {
+        return parsed.theme.trim();
+      }
+    } catch {
+      // Ignore malformed config
+    }
+  }
+  return undefined;
 }
 
 export function getReplayDir(): string {

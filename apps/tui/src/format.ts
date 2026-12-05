@@ -8,6 +8,9 @@ import type {
   SeatId,
   ToolName,
 } from "@lupus/protocol";
+import { DEFAULT_THEME, GLYPH, ROLE_COLORS, type ThemePalette } from "./theme.ts";
+
+export { ROLE_COLORS };
 
 export const ROLE_LABELS: Record<Role, string> = {
   werewolf: "狼人",
@@ -15,14 +18,6 @@ export const ROLE_LABELS: Record<Role, string> = {
   seer: "预言家",
   witch: "女巫",
   hunter: "猎人",
-};
-
-export const ROLE_COLORS: Record<Role, string> = {
-  werewolf: "#f7768e",
-  villager: "#9ece6a",
-  seer: "#7aa2f7",
-  witch: "#bb9af7",
-  hunter: "#e0af68",
 };
 
 export const CAMP_LABELS: Record<Camp, string> = {
@@ -39,25 +34,25 @@ export const DEATH_CAUSE_LABELS: Record<DeathCause, string> = {
 
 export const PHASE_LABELS: Record<Phase | PublicPhase, string> = {
   Setup: "准备中",
-  Night: "🌙 夜晚",
-  Night_WolfChat: "🌙 夜晚 · 狼人密谈",
-  Night_WolfKill: "🌙 夜晚 · 狼人行凶",
-  Night_Seer: "🌙 夜晚 · 预言家查验",
-  Night_Witch: "🌙 夜晚 · 女巫行动",
-  Dawn_Hunter: "🔫 天亮 · 猎人开枪",
-  Dawn_LastWords: "🕯️ 首夜遗言",
-  Day_Discuss: "💬 白天讨论",
-  Day_Vote: "🗳️ 放逐投票",
-  Day_PK_Discuss: "⚔️ PK 发言",
-  Day_PK_Vote: "⚔️ PK 投票",
-  Day_LastWords: "🕯️ 放逐遗言",
-  Day_Hunter: "🔫 猎人开枪",
-  GameOver: "🏁 游戏结束",
+  Night: "夜晚",
+  Night_WolfChat: "夜晚 / 狼人密谈",
+  Night_WolfKill: "夜晚 / 狼人行凶",
+  Night_Seer: "夜晚 / 预言家查验",
+  Night_Witch: "夜晚 / 女巫行动",
+  Dawn_Hunter: "天亮 / 猎人开枪",
+  Dawn_LastWords: "首夜遗言",
+  Day_Discuss: "白天讨论",
+  Day_Vote: "放逐投票",
+  Day_PK_Discuss: "PK 发言",
+  Day_PK_Vote: "PK 投票",
+  Day_LastWords: "放逐遗言",
+  Day_Hunter: "猎人开枪",
+  GameOver: "终局",
 };
 
 export const TOOL_LABELS: Record<ToolName, string> = {
   wolf_chat: "狼人密谈",
-  wolf_kill: "狼人投票刀人",
+  wolf_kill: "狼人刀人",
   seer_check: "预言家查验",
   witch_act: "女巫用药",
   hunter_shoot: "猎人开枪",
@@ -66,25 +61,43 @@ export const TOOL_LABELS: Record<ToolName, string> = {
   last_words: "发表遗言",
 };
 
+export type EventCategory =
+  | "divider"
+  | "speech"
+  | "thought"
+  | "decision"
+  | "detail"
+  | "error";
+
+export type SpeechTone = "public" | "wolf" | "last_words" | "pk";
+
 export interface FormattedEvent {
   seq: number;
   day: number;
+  category: EventCategory;
   tag: string;
   tagColor: string;
+  actorSeat?: SeatId;
   body: string;
   bodyColor?: string;
+  accentColor?: string;
+  glyph?: string;
+  speechTone?: SpeechTone;
   isPrivate?: boolean;
-  isThought?: boolean;
 }
 
-export function formatEvent(event: GameEvent): FormattedEvent | null {
+export function formatEvent(
+  event: GameEvent,
+  theme: ThemePalette = DEFAULT_THEME,
+): FormattedEvent | null {
   switch (event.type) {
     case "game_started":
       return {
         seq: event.seq,
         day: event.day,
+        category: "detail",
         tag: "开局",
-        tagColor: "#7dcfff",
+        tagColor: theme.ink.muted,
         body: `对局开始 (${event.presetId}，共 ${event.seatCount} 人)`,
       };
 
@@ -92,37 +105,45 @@ export function formatEvent(event: GameEvent): FormattedEvent | null {
       return {
         seq: event.seq,
         day: event.day,
+        category: "detail",
         tag: "身份",
-        tagColor: ROLE_COLORS[event.role],
-        body: `${event.seat}号 身份：${ROLE_LABELS[event.role]}${
+        tagColor: theme.roles[event.role],
+        actorSeat: event.seat,
+        body: `${event.seat}号 ${ROLE_LABELS[event.role]}${
           event.wolfTeammates && event.wolfTeammates.length > 0
-            ? `（狼队友：${event.wolfTeammates.map((s) => `${s}号`).join("、")}）`
+            ? `（同伙：${event.wolfTeammates.map((s) => `${s}号`).join("、")}）`
             : ""
         }`,
         isPrivate: true,
       };
 
     case "phase_changed":
-      // Keep event feed clean: skip noisy internal phase transitions except major milestones
       return null;
 
     case "night_started":
       return {
         seq: event.seq,
         day: event.day,
-        tag: `第${event.day}夜`,
-        tagColor: "#7aa2f7",
-        body: "天黑请闭眼。",
-        bodyColor: "#a9b1d6",
+        category: "divider",
+        glyph: GLYPH.night,
+        tag: `第 ${event.day} 夜`,
+        tagColor: theme.accent.slateBlue,
+        body: "天黑请闭眼",
+        accentColor: theme.accent.slateBlue,
       };
 
     case "wolf_chat":
       return {
         seq: event.seq,
         day: event.day,
-        tag: "狼密谈",
-        tagColor: "#f7768e",
-        body: `[${event.seat}号] ${event.message}`,
+        category: "speech",
+        speechTone: "wolf",
+        tag: "狼队密谈",
+        tagColor: theme.accent.crimson,
+        accentColor: theme.accent.crimson,
+        actorSeat: event.seat,
+        body: event.message,
+        bodyColor: theme.ink.wolfBody,
         isPrivate: true,
       };
 
@@ -130,8 +151,10 @@ export function formatEvent(event: GameEvent): FormattedEvent | null {
       return {
         seq: event.seq,
         day: event.day,
+        category: "detail",
         tag: "狼刀票",
-        tagColor: "#f7768e",
+        tagColor: theme.accent.crimson,
+        actorSeat: event.seat,
         body: `${event.seat}号 提议刀 ${event.target}号`,
         isPrivate: true,
       };
@@ -140,9 +163,12 @@ export function formatEvent(event: GameEvent): FormattedEvent | null {
       return {
         seq: event.seq,
         day: event.day,
-        tag: "狼刀定",
-        tagColor: "#ff5555",
-        body: `狼人最终袭击目标：${event.target}号${event.tied ? "（平票随机）" : ""}`,
+        category: "decision",
+        glyph: GLYPH.diamond,
+        tag: "狼刀锁定",
+        tagColor: theme.accent.crimson,
+        body: `袭击 ${event.target}号${event.tied ? "（平票随机）" : ""}`,
+        bodyColor: theme.ink.primary,
         isPrivate: true,
       };
 
@@ -150,11 +176,18 @@ export function formatEvent(event: GameEvent): FormattedEvent | null {
       return {
         seq: event.seq,
         day: event.day,
-        tag: "预言家",
-        tagColor: "#7aa2f7",
-        body: `${event.seat}号 查验了 ${event.target}号 → ${
-          event.alignment === "werewolf" ? "狼人 (查杀)" : "好人 (金水)"
+        category: "decision",
+        glyph: GLYPH.target,
+        tag: "预言家查验",
+        tagColor: theme.accent.slateBlue,
+        actorSeat: event.seat,
+        body: `${event.seat}号 查验 ${event.target}号 ${GLYPH.arrow} ${
+          event.alignment === "werewolf" ? "狼人（查杀）" : "好人（金水）"
         }`,
+        bodyColor:
+          event.alignment === "werewolf"
+            ? theme.accent.crimson
+            : theme.accent.sage,
         isPrivate: true,
       };
 
@@ -162,12 +195,14 @@ export function formatEvent(event: GameEvent): FormattedEvent | null {
       return {
         seq: event.seq,
         day: event.day,
-        tag: "女巫",
-        tagColor: "#bb9af7",
+        category: "detail",
+        tag: "女巫视野",
+        tagColor: theme.accent.plum,
+        actorSeat: event.seat,
         body:
           event.wolfTarget !== null
-            ? `昨晚 ${event.wolfTarget}号 被狼人袭击（解药:${event.hasAntidote ? "有" : "无"} / 毒药:${event.hasPoison ? "有" : "无"}）`
-            : `昨晚无人被袭击（解药:${event.hasAntidote ? "有" : "无"} / 毒药:${event.hasPoison ? "有" : "无"}）`,
+            ? `刀口 ${event.wolfTarget}号（解药:${event.hasAntidote ? "有" : "无"} / 毒药:${event.hasPoison ? "有" : "无"}）`
+            : `无人被刀（解药:${event.hasAntidote ? "有" : "无"} / 毒药:${event.hasPoison ? "有" : "无"}）`,
         isPrivate: true,
       };
 
@@ -177,13 +212,17 @@ export function formatEvent(event: GameEvent): FormattedEvent | null {
           ? `使用解药救活 ${event.target ?? ""}号`
           : event.decision === "poison"
             ? `使用毒药毒杀 ${event.target ?? ""}号`
-            : "选择不使用药水";
+            : "不使用药水";
       return {
         seq: event.seq,
         day: event.day,
-        tag: "女巫",
-        tagColor: "#bb9af7",
+        category: "decision",
+        glyph: GLYPH.diamondOpen,
+        tag: "女巫行动",
+        tagColor: theme.accent.plum,
+        actorSeat: event.seat,
         body: `${event.seat}号 ${desc}`,
+        bodyColor: theme.ink.primary,
         isPrivate: true,
       };
     }
@@ -192,68 +231,90 @@ export function formatEvent(event: GameEvent): FormattedEvent | null {
       return {
         seq: event.seq,
         day: event.day,
-        tag: `第${event.day}天`,
-        tagColor: "#e0af68",
+        category: "divider",
+        glyph: GLYPH.day,
+        tag: `第 ${event.day} 天`,
+        tagColor: theme.accent.gold,
+        accentColor: theme.accent.gold,
         body: event.peaceful
-          ? "天亮了，昨晚是平安夜。"
+          ? "天亮了，昨晚平安夜"
           : `天亮了，昨晚出局：${event.deaths.map((s) => `${s}号`).join("、")}`,
-        bodyColor: "#e0af68",
       };
 
     case "player_died":
       return {
         seq: event.seq,
         day: event.day,
+        category: "decision",
+        glyph: GLYPH.dead,
         tag: "出局",
-        tagColor: "#f7768e",
+        tagColor: theme.accent.crimson,
+        actorSeat: event.seat,
         body: `${event.seat}号 死亡（${DEATH_CAUSE_LABELS[event.cause]}）`,
+        bodyColor: theme.accent.crimson,
       };
 
     case "hunter_shot":
       return {
         seq: event.seq,
         day: event.day,
-        tag: "猎人",
-        tagColor: "#e0af68",
+        category: "decision",
+        glyph: GLYPH.target,
+        tag: "猎人开枪",
+        tagColor: theme.accent.gold,
+        actorSeat: event.seat,
         body:
           event.target !== null
-            ? `${event.seat}号 亮牌猎人，开枪带走 ${event.target}号！`
-            : `${event.seat}号 亮牌猎人，选择压枪不开枪。`,
+            ? `${event.seat}号 亮牌猎人，带走 ${event.target}号`
+            : `${event.seat}号 亮牌猎人，选择压枪`,
+        bodyColor: theme.accent.gold,
       };
 
     case "last_words":
       return {
         seq: event.seq,
         day: event.day,
+        category: "speech",
+        speechTone: "last_words",
         tag: "遗言",
-        tagColor: "#c0caf5",
-        body: `[${event.seat}号] ${event.message}`,
+        tagColor: theme.accent.plum,
+        accentColor: theme.accent.plum,
+        actorSeat: event.seat,
+        body: event.message,
+        bodyColor: theme.ink.lastWordsBody,
       };
 
     case "day_speech":
       return {
         seq: event.seq,
         day: event.day,
-        tag: event.isPK ? "PK发言" : "发言",
-        tagColor: event.isPK ? "#ff9e64" : "#9ece6a",
-        body: `[${event.seat}号] ${event.message}`,
+        category: "speech",
+        speechTone: event.isPK ? "pk" : "public",
+        tag: event.isPK ? "PK 发言" : "",
+        tagColor: event.isPK ? theme.accent.amber : theme.ink.muted,
+        accentColor: event.isPK ? theme.accent.amber : theme.border.strong,
+        actorSeat: event.seat,
+        body: event.message,
+        bodyColor: theme.ink.primary,
       };
 
     case "vote_cast":
       return {
         seq: event.seq,
         day: event.day,
-        tag: event.isPK ? "PK投票" : "投票",
-        tagColor: "#7dcfff",
-        body: `${event.seat}号 → ${
+        category: "detail",
+        tag: event.isPK ? "PK票" : "投票",
+        tagColor: theme.accent.slateBlue,
+        actorSeat: event.seat,
+        body: `${event.seat}号 ${GLYPH.arrow} ${
           event.target !== null ? `${event.target}号` : "弃票"
         }`,
       };
 
     case "vote_result": {
       const tallyStr = Object.entries(event.tally)
-        .map(([seat, count]) => `${seat}号:${count}票`)
-        .join(" / ");
+        .map(([seat, count]) => `${seat}号:${count}`)
+        .join("  ");
       let outcomeStr = "平安日，无人出局";
       if (event.outcome === "exile" && event.exiledSeat !== undefined) {
         outcomeStr = `${event.exiledSeat}号 被放逐出局`;
@@ -263,36 +324,61 @@ export function formatEvent(event: GameEvent): FormattedEvent | null {
       return {
         seq: event.seq,
         day: event.day,
-        tag: "计票",
-        tagColor: "#e0af68",
+        category: "decision",
+        glyph: GLYPH.diamond,
+        tag: "计票结果",
+        tagColor: theme.accent.gold,
         body: `${outcomeStr}${tallyStr ? `（${tallyStr}）` : ""}`,
-        bodyColor: "#e0af68",
+        bodyColor: theme.ink.primary,
       };
     }
 
     case "player_thought":
-      // Rendered in the Inspector panel, not cluttering the public event feed
-      return null;
-
-    case "audit_log":
       return {
         seq: event.seq,
         day: event.day,
-        tag: event.level === "error" ? "错误" : "审计",
-        tagColor: event.level === "error" ? "#ff5555" : "#565f89",
-        body: `${event.seat ? `[${event.seat}号] ` : ""}${event.code}: ${event.message}`,
-        bodyColor: "#565f89",
+        category: "thought",
+        tag: TOOL_LABELS[event.tool],
+        tagColor: theme.ink.muted,
+        accentColor: theme.border.strong,
+        actorSeat: event.seat,
+        body: event.thought,
+        bodyColor: theme.ink.secondary,
         isPrivate: true,
       };
+
+    case "audit_log": {
+      const isErr = event.level === "error" || event.code === "AI_CALL_ERROR";
+      return {
+        seq: event.seq,
+        day: event.day,
+        category: isErr ? "error" : "detail",
+        glyph: isErr ? GLYPH.warn : undefined,
+        tag: isErr ? "错误" : "审计",
+        tagColor: isErr ? theme.accent.crimson : theme.ink.muted,
+        actorSeat: event.seat,
+        body: `${event.seat ? `${event.seat}号 ` : ""}${event.code}: ${event.message}`,
+        bodyColor: isErr ? theme.accent.crimson : theme.ink.muted,
+        isPrivate: true,
+      };
+    }
 
     case "game_over":
       return {
         seq: event.seq,
         day: event.day,
+        category: "divider",
+        glyph: GLYPH.diamond,
         tag: "终局",
-        tagColor: event.winner === "villagers" ? "#9ece6a" : "#f7768e",
-        body: `${CAMP_LABELS[event.winner]}胜利！${event.reason}`,
-        bodyColor: event.winner === "villagers" ? "#9ece6a" : "#f7768e",
+        tagColor:
+          event.winner === "villagers"
+            ? theme.accent.sage
+            : theme.accent.crimson,
+        accentColor:
+          event.winner === "villagers"
+            ? theme.accent.sage
+            : theme.accent.crimson,
+        body: `${CAMP_LABELS[event.winner]}胜利 — ${event.reason}`,
       };
   }
 }
@@ -301,7 +387,12 @@ export function extractSeatThoughts(
   events: GameEvent[],
   seat: SeatId,
 ): Array<{ seq: number; day: number; tool: ToolName; thought: string }> {
-  const result: Array<{ seq: number; day: number; tool: ToolName; thought: string }> = [];
+  const result: Array<{
+    seq: number;
+    day: number;
+    tool: ToolName;
+    thought: string;
+  }> = [];
   for (const ev of events) {
     if (ev.type === "player_thought" && ev.seat === seat) {
       result.push({
