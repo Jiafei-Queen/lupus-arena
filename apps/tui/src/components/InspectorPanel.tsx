@@ -22,7 +22,7 @@ import {
 } from "./ui.tsx";
 
 interface InspectorPanelProps {
-  mode: "god" | "player";
+  mode: "god" | "dead_spectator" | "player";
   selectedSeat: SeatId;
   godSeat?: GodSeatInfo;
   playerSelf?: PlayerSelfInfo;
@@ -191,7 +191,7 @@ export function InspectorPanel({
         >
           {privateEvents.length === 0 ? (
             <text fg={theme.ink.faint}>
-              暂无私有情报。终局后自动解锁上帝视角。
+              暂无私有情报。出局后可查看全员身份，终局后解锁完整上帝视角。
             </text>
           ) : (
             privateEvents.map((ev) => {
@@ -235,8 +235,10 @@ export function InspectorPanel({
     );
   }
 
-  // God View Inspector
-  const thoughts = extractSeatThoughts(events, selectedSeat);
+  // God / Dead-Spectator View Inspector
+  const hideThoughts = mode === "dead_spectator";
+  const thoughts = hideThoughts ? [] : extractSeatThoughts(events, selectedSeat);
+  const visibleLiveThought = hideThoughts ? undefined : liveThought;
 
   return (
     <box
@@ -370,7 +372,11 @@ export function InspectorPanel({
           },
         }}
       >
-        {thoughts.length === 0 && !liveThought ? (
+        {hideThoughts ? (
+          <text fg={theme.ink.faint}>
+            出局观战模式已隐藏 AI 内心独白，终局后自动解锁。
+          </text>
+        ) : thoughts.length === 0 && !visibleLiveThought ? (
           <text fg={theme.ink.faint}>暂无独白记录。</text>
         ) : null}
 
@@ -396,7 +402,7 @@ export function InspectorPanel({
           </box>
         ))}
 
-        {liveThought ? (
+        {visibleLiveThought ? (
           <box
             flexDirection="column"
             flexShrink={0}
@@ -413,7 +419,7 @@ export function InspectorPanel({
                 <strong>{` ${spinnerFrame ?? GLYPH.thinking} 思考中 `}</strong>
               </span>
             </text>
-            <text fg={theme.ink.secondary}>{liveThought}</text>
+            <text fg={theme.ink.secondary}>{visibleLiveThought}</text>
           </box>
         ) : null}
       </scrollbox>

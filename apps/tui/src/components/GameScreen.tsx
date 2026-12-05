@@ -391,6 +391,8 @@ export function GameScreen({
   );
   const useGodPerspective =
     config.mode === "god" || config.mode === "god_human" || isGameOver;
+  const isDeadSpectator =
+    !useGodPerspective && Boolean(playerView?.deadSpectator);
   const seatCount = godView?.seats.length ?? PRESETS[config.presetId].roles.length;
 
   useKeyboard((key) => {
@@ -489,7 +491,14 @@ export function GameScreen({
     ? godView?.seats ?? []
     : playerView?.seats ?? [];
 
-  const selectedGodSeat = godView?.seats.find((s) => s.seat === selectedSeat);
+  const selectedPlayerSeat = playerView?.seats.find(
+    (s) => s.seat === selectedSeat,
+  );
+  const selectedGodSeat = useGodPerspective
+    ? godView?.seats.find((s) => s.seat === selectedSeat)
+    : selectedPlayerSeat && "role" in selectedPlayerSeat
+      ? selectedPlayerSeat
+      : undefined;
   const phaseTone = resolvePhaseTone(displayPhase);
   const theme = usePhaseTheme(phaseTone);
   const isNightPhase = phaseTone === "night";
@@ -501,10 +510,10 @@ export function GameScreen({
       formatRunningActivity({
         pendingStep,
         displayPhase,
-        useGodPerspective,
+        useGodPerspective: useGodPerspective || isDeadSpectator,
         seats: displaySeats,
       }),
-    [pendingStep, displayPhase, useGodPerspective, displaySeats],
+    [pendingStep, displayPhase, useGodPerspective, isDeadSpectator, displaySeats],
   );
   const visibleAwaitingSeats = useMemo(() => {
     const next = new Set<SeatId>(activitySummary.visibleSeats);
@@ -656,7 +665,13 @@ export function GameScreen({
       />
 
       <InspectorPanel
-        mode={useGodPerspective ? "god" : "player"}
+        mode={
+          useGodPerspective
+            ? "god"
+            : isDeadSpectator
+              ? "dead_spectator"
+              : "player"
+        }
         selectedSeat={selectedSeat}
         godSeat={selectedGodSeat}
         playerSelf={playerView?.self}
@@ -724,7 +739,9 @@ export function GameScreen({
             ? "上帝下凡"
             : useGodPerspective
               ? "上帝视角"
-              : "对局记录"
+              : isDeadSpectator
+                ? "出局观战"
+                : "对局记录"
         }
         onFocus={() => setFocusPane("feed")}
       />
@@ -953,7 +970,9 @@ export function GameScreen({
                   : `上帝下凡 ${config.humanSeat}号`
                 : isGameOver
                   ? `人类模式 ${config.humanSeat}号（复盘）`
-                  : `人类模式 ${config.humanSeat}号`}
+                  : isDeadSpectator
+                    ? `人类模式 ${config.humanSeat}号（出局观战）`
+                    : `人类模式 ${config.humanSeat}号`}
           </span>
           <span>{"  "}</span>
           <span bg={statusBg} fg={statusColor}>

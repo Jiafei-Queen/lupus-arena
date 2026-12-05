@@ -12,6 +12,20 @@ import {
 import { getPendingStep } from "./rules.ts";
 import { getSeat, type GodState } from "./state.ts";
 
+export function isPlayerDeadSpectator(state: GodState, seat: SeatId): boolean {
+  const seatObj = getSeat(state, seat);
+  if (!seatObj || seatObj.alive) {
+    return false;
+  }
+  if (state.hunterPending?.seat === seat) {
+    return false;
+  }
+  if (state.lastWordsQueue.some((entry) => entry.seat === seat)) {
+    return false;
+  }
+  return true;
+}
+
 export function isEventVisible(
   event: GameEvent,
   perspective: Perspective,
@@ -19,6 +33,13 @@ export function isEventVisible(
 ): boolean {
   if (perspective.scope === "god") {
     return true;
+  }
+
+  if (
+    perspective.scope === "player" &&
+    isPlayerDeadSpectator(state, perspective.seat)
+  ) {
+    return event.type !== "player_thought";
   }
 
   const vis = event.visibility;
@@ -102,6 +123,7 @@ export function projectPlayerView(state: GodState, seat: SeatId): PlayerView {
   }
 
   const perspective: Perspective = { scope: "player", seat };
+  const deadSpectator = isPlayerDeadSpectator(state, seat);
   const pending = getPendingStep(state);
   const pendingAction = pending?.actions.find((a) => a.seat === seat);
 
@@ -125,7 +147,7 @@ export function projectPlayerView(state: GodState, seat: SeatId): PlayerView {
     gameId: state.gameId,
     presetId: state.preset.id,
     day: state.day,
-    phase: toPublicPhase(state.phase),
+    phase: deadSpectator ? state.phase : toPublicPhase(state.phase),
     self: {
       seat: seatObj.seat,
       name: seatObj.name,
@@ -135,8 +157,9 @@ export function projectPlayerView(state: GodState, seat: SeatId): PlayerView {
       wolfTeammates,
       witchPotions,
     },
-    seats: toPublicSeats(state),
+    seats: deadSpectator ? toGodSeats(state) : toPublicSeats(state),
     events: state.events.filter((e) => isEventVisible(e, perspective, state)),
+    ...(deadSpectator ? { deadSpectator: true } : {}),
     pendingAction,
     winner: state.winner,
     winReason: state.winReason,

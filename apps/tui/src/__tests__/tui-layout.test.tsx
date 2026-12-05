@@ -4,6 +4,7 @@ import { testRender } from "@opentui/react/test-utils";
 import { act, useState } from "react";
 import { EventFeed, resolveSeatRoleBadge } from "../components/EventFeed.tsx";
 import { GameScreen } from "../components/GameScreen.tsx";
+import { InspectorPanel } from "../components/InspectorPanel.tsx";
 import { Lobby } from "../components/Lobby.tsx";
 import {
   clampChatInputHeight,
@@ -733,6 +734,57 @@ describe("@lupus/tui layout math, tabs, alignment, and drag handles", () => {
       expect(frame).toContain("女巫");
       expect(frame).toContain("村民");
       expect(frame).not.toContain("未知");
+    } finally {
+      await setup.dispose();
+    }
+  });
+
+  test("InspectorPanel in dead_spectator mode reveals seat role while hiding AI thoughts", async () => {
+    const godSeat: GodSeatInfo = {
+      seat: 1,
+      name: "DeepSeek-1",
+      kind: "ai",
+      alive: true,
+      role: "werewolf",
+      camp: "werewolves",
+    };
+    const events: GameEvent[] = [
+      {
+        seq: 1,
+        day: 1,
+        phase: "Night_WolfChat",
+        timestamp: "2026-01-01T00:00:00.000Z",
+        visibility: { scope: "god" },
+        type: "player_thought",
+        seat: 1,
+        tool: "wolf_chat",
+        thought: "这是绝密的AI内心独白",
+      },
+    ];
+
+    const setup = await testRender(
+      <ThemeProvider themeId="lupus" onChangeTheme={() => {}}>
+        <InspectorPanel
+          mode="dead_spectator"
+          selectedSeat={1}
+          godSeat={godSeat}
+          events={events}
+          liveThought="正在流式输出的绝密独白"
+          focused={false}
+        />
+      </ThemeProvider>,
+      { width: 42, height: 20 },
+    );
+    try {
+      await setup.renderOnce();
+      const frame = setup.captureCharFrame();
+      expect(frame).toContain("座位档案");
+      expect(frame).toContain("DeepSeek-1");
+      expect(frame).toContain("狼人");
+      expect(frame).toContain("狼人阵营");
+      expect(frame).toContain("出局观战模式已隐藏 AI 内心独白");
+      expect(frame).not.toContain("这是绝密的AI内心独白");
+      expect(frame).not.toContain("正在流式输出的绝密独白");
     } finally {
       await setup.dispose();
     }

@@ -70,10 +70,12 @@ export interface PlayerView {
   gameId: string;
   presetId: PresetId;
   day: number;
-  phase: PublicPhase;
+  phase: Phase | PublicPhase;
   self: PlayerSelfInfo;
-  seats: PublicSeatInfo[];
+  seats: Array<PublicSeatInfo | GodSeatInfo>;
   events: GameEvent[];
+  /** True once the player is eliminated with no pending post-death actions (unlocks roles & non-thought events). */
+  deadSpectator?: boolean;
   pendingAction?: PendingAction;
   winner?: Camp;
   winReason?: string;

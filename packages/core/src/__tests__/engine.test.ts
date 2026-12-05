@@ -635,4 +635,136 @@ describe("@lupus/core FSM & Rules", () => {
     expect(res.state.phase).toBe("Night_WolfKill");
     expect(res.pending?.actions.map((a) => a.seat)).toEqual([2]);
   });
+
+  it("reveals roles and non-thought events to eliminated players only after post-death actions finish", () => {
+    const fixedRoles: Role[] = [
+      "werewolf",
+      "werewolf",
+      "seer",
+      "witch",
+      "villager",
+      "villager",
+    ];
+    let res = createGame({
+      presetId: "6p-standard",
+      players: makePlayers(6),
+      fixedRoles,
+      seed: 77,
+    });
+
+    // Night 1: wolves kill seat 5 (villager); witch passes so seat 5 dies on Night 1 with last words
+    res = step(res.state, {
+      seat: 1,
+      action: { tool: "wolf_chat", message: "刀5号" },
+      thought: "1号狼人的私有内心独白",
+    });
+    res = step(res.state, { seat: 2, action: { tool: "wolf_chat", message: "同意" } });
+    res = step(res.state, { seat: 1, action: { tool: "wolf_kill", target: 5 } });
+    res = step(res.state, { seat: 2, action: { tool: "wolf_kill", target: 5 } });
+    res = step(res.state, {
+      seat: 3,
+      action: { tool: "seer_check", target: 1 },
+      thought: "3号预言家的私有内心独白",
+    });
+    res = step(res.state, { seat: 4, action: { tool: "witch_act", decision: "pass" } });
+
+    // During Dawn_LastWords, seat 5 is dead but still owes last words -> NOT deadSpectator yet
+    expect(res.state.phase).toBe("Dawn_LastWords");
+    const duringLastWords = projectPlayerView(res.state, 5);
+    expect(duringLastWords.self.alive).toBe(false);
+    expect(duringLastWords.deadSpectator).toBeUndefined();
+    expect("role" in duringLastWords.seats[0]!).toBe(false);
+    expect(duringLastWords.events.some((e) => e.type === "wolf_chat")).toBe(false);
+    expect(duringLastWords.events.some((e) => e.type === "seer_checked")).toBe(false);
+    expect(duringLastWords.events.some((e) => e.type === "player_thought")).toBe(false);
+
+    // After seat 5 finishes last words -> deadSpectator unlocks roles & night events, but hides player_thought
+    res = step(res.state, {
+      seat: 5,
+      action: { tool: "last_words", message: "我是平民，遗言完毕。" },
+    });
+    expect(res.state.phase).toBe("Day_Discuss");
+
+    const deadView = projectPlayerView(res.state, 5);
+    expect(deadView.deadSpectator).toBe(true);
+    expect(
+      deadView.seats.map((s) => ("role" in s ? s.role : undefined)),
+    ).toEqual(fixedRoles);
+    expect(deadView.events.some((e) => e.type === "wolf_chat")).toBe(true);
+    expect(deadView.events.some((e) => e.type === "seer_checked")).toBe(true);
+    expect(deadView.events.some((e) => e.type === "witch_notified")).toBe(true);
+    expect(deadView.events.some((e) => e.type === "player_thought")).toBe(false);
+
+    // Alive villager (seat 6) still has restricted player view
+    const aliveView = projectPlayerView(res.state, 6);
+    expect(aliveView.deadSpectator).toBeUndefined();
+    expect("role" in aliveView.seats[0]!).toBe(false);
+    expect(aliveView.events.some((e) => e.type === "wolf_chat")).toBe(false);
+  });
+
+  it("keeps hunter restricted during both last words and hunter shoot before unlocking deadSpectator", () => {
+    const fixedRoles: Role[] = [
+      "werewolf",
+      "werewolf",
+      "werewolf",
+      "seer",
+      "witch",
+      "hunter",
+      "villager",
+      "villager",
+      "villager",
+    ];
+    let res = createGame({
+      presetId: "9p-standard",
+      players: makePlayers(9),
+      fixedRoles,
+      seed: 88,
+    });
+
+    // Night 1: wolves kill seat 7, witch saves -> all 9 alive on Day 1
+    res = step(res.state, { seat: 1, action: { tool: "wolf_chat", message: "刀7" } });
+    res = step(res.state, { seat: 2, action: { tool: "wolf_chat", message: "好" } });
+    res = step(res.state, { seat: 3, action: { tool: "wolf_chat", message: "行" } });
+    res = step(res.state, { seat: 1, action: { tool: "wolf_kill", target: 7 } });
+    res = step(res.state, { seat: 2, action: { tool: "wolf_kill", target: 7 } });
+    res = step(res.state, { seat: 3, action: { tool: "wolf_kill", target: 7 } });
+    res = step(res.state, { seat: 4, action: { tool: "seer_check", target: 1 } });
+    res = step(res.state, { seat: 5, action: { tool: "witch_act", decision: "save" } });
+
+    // Day 1 discuss + exile hunter (seat 6)
+    for (const seat of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+      res = step(res.state, { seat, action: { tool: "day_speak", message: "过" } });
+    }
+    for (const seat of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+      res = step(res.state, {
+        seat,
+        action: { tool: "cast_vote", target: seat === 6 ? 1 : 6 },
+      });
+    }
+
+    // Day_LastWords: hunter is dead, owes last words + shoot -> NOT unlocked
+    expect(res.state.phase).toBe("Day_LastWords");
+    const duringHunterLastWords = projectPlayerView(res.state, 6);
+    expect(duringHunterLastWords.deadSpectator).toBeUndefined();
+    expect("role" in duringHunterLastWords.seats[0]!).toBe(false);
+
+    // Finish last words -> Day_Hunter: still owes hunter_shoot -> NOT unlocked
+    res = step(res.state, { seat: 6, action: { tool: "last_words", message: "我是猎人" } });
+    expect(res.state.phase).toBe("Day_Hunter");
+    const duringHunterShoot = projectPlayerView(res.state, 6);
+    expect(duringHunterShoot.deadSpectator).toBeUndefined();
+    expect("role" in duringHunterShoot.seats[0]!).toBe(false);
+
+    // Hunter passes shoot -> enters Night 2 -> hunter is now deadSpectator and sees true night sub-phase + roles
+    res = step(res.state, { seat: 6, action: { tool: "hunter_shoot", target: null } });
+    expect(res.state.phase).toBe("Night_WolfChat");
+    const afterHunterShoot = projectPlayerView(res.state, 6);
+    expect(afterHunterShoot.deadSpectator).toBe(true);
+    expect(afterHunterShoot.phase).toBe("Night_WolfChat");
+    expect(
+      afterHunterShoot.seats.map((s) => ("role" in s ? s.role : undefined)),
+    ).toEqual(fixedRoles);
+    expect(afterHunterShoot.events.some((e) => e.type === "wolf_chat")).toBe(true);
+    expect(afterHunterShoot.events.some((e) => e.type === "player_thought")).toBe(false);
+  });
 });
