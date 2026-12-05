@@ -1,9 +1,12 @@
+import type { ScrollBoxRenderable } from "@opentui/core";
 import type {
   GameEvent,
   GodSeatInfo,
   PublicSeatInfo,
   SeatId,
 } from "@lupus/protocol";
+import { useMemo, useRef } from "react";
+import { DEFAULT_MESSAGE_WIDTH, DEFAULT_SCROLL_LINES } from "../config.ts";
 import {
   formatEvent,
   ROLE_LABELS,
@@ -15,7 +18,11 @@ import {
   THICK_RAIL_CHARS,
   useTheme,
 } from "../theme.ts";
-import { PaneHeader } from "./ui.tsx";
+import {
+  createFixedScrollAccel,
+  handleScrollBoxKeyDown,
+  PaneHeader,
+} from "./ui.tsx";
 
 interface EventFeedProps {
   events: GameEvent[];
@@ -23,6 +30,8 @@ interface EventFeedProps {
   liveThoughts?: Record<number, string>;
   showThoughts?: boolean;
   showDetails?: boolean;
+  messageWidth?: number;
+  scrollLines?: number;
   focused: boolean;
   title?: string;
   onFocus?: () => void;
@@ -32,22 +41,26 @@ function isGodSeat(seat: PublicSeatInfo | GodSeatInfo): seat is GodSeatInfo {
   return "role" in seat;
 }
 
-/**
- * Editorial reading measure (< 80 cols) so long Chinese/English speeches stay scannable on wide screens.
- */
-const READABLE_MAX_WIDTH = 76;
-
 export function EventFeed({
   events,
   seats = [],
   liveThoughts,
   showThoughts = true,
   showDetails = false,
+  messageWidth = DEFAULT_MESSAGE_WIDTH,
+  scrollLines = DEFAULT_SCROLL_LINES,
   focused,
   title = "对局记录",
   onFocus,
 }: EventFeedProps) {
   const { theme } = useTheme();
+  const scrollRef = useRef<ScrollBoxRenderable | null>(null);
+  const scrollAccel = useMemo(
+    () => createFixedScrollAccel(scrollLines),
+    [scrollLines],
+  );
+  const readableMaxWidth = Math.max(20, Math.round(messageWidth));
+  const thoughtMaxWidth = Math.max(20, readableMaxWidth - 2);
   const seatMap = new Map<SeatId, PublicSeatInfo | GodSeatInfo>();
   for (const s of seats) {
     seatMap.set(s.seat, s);
@@ -116,7 +129,7 @@ export function EventFeed({
           <box
             key={item.seq}
             flexDirection="row"
-            maxWidth={READABLE_MAX_WIDTH}
+            maxWidth={readableMaxWidth}
             marginTop={idx === 0 ? 0 : 1}
             marginBottom={1}
             paddingLeft={1}
@@ -169,7 +182,7 @@ export function EventFeed({
           <box
             key={item.seq}
             flexDirection="column"
-            maxWidth={READABLE_MAX_WIDTH}
+            maxWidth={readableMaxWidth}
             marginBottom={hasNextInGroup ? 0 : 1}
             paddingLeft={1}
             paddingRight={2}
@@ -211,7 +224,7 @@ export function EventFeed({
           <box
             key={item.seq}
             flexDirection="column"
-            maxWidth={READABLE_MAX_WIDTH - 2}
+            maxWidth={thoughtMaxWidth}
             marginLeft={2}
             marginBottom={1}
             paddingLeft={2}
@@ -233,7 +246,7 @@ export function EventFeed({
         return (
           <box
             key={item.seq}
-            maxWidth={READABLE_MAX_WIDTH}
+            maxWidth={readableMaxWidth}
             marginBottom={1}
             paddingLeft={1}
           >
@@ -250,7 +263,7 @@ export function EventFeed({
         return (
           <box
             key={item.seq}
-            maxWidth={READABLE_MAX_WIDTH}
+            maxWidth={readableMaxWidth}
             marginBottom={1}
             paddingLeft={1}
             paddingRight={2}
@@ -270,7 +283,7 @@ export function EventFeed({
 
       case "detail":
         return (
-          <box key={item.seq} maxWidth={READABLE_MAX_WIDTH} paddingLeft={2}>
+          <box key={item.seq} maxWidth={readableMaxWidth} paddingLeft={2}>
             <text>
               <span fg={theme.ink.faint}>{`${GLYPH.dot} `}</span>
               <span fg={item.tagColor}>{item.tag}</span>
@@ -320,9 +333,12 @@ export function EventFeed({
 
       {/* Transcript Stream */}
       <scrollbox
+        ref={scrollRef}
         focused={focused}
         stickyScroll
         stickyStart="bottom"
+        scrollAcceleration={scrollAccel}
+        onKeyDown={(key) => handleScrollBoxKeyDown(key, scrollRef.current, scrollLines)}
         style={{
           flexGrow: 1,
           paddingLeft: 2,
@@ -349,7 +365,7 @@ export function EventFeed({
               <box
                 key={`live-${entry.seat}`}
                 flexDirection="column"
-                maxWidth={READABLE_MAX_WIDTH - 2}
+                maxWidth={thoughtMaxWidth}
                 marginLeft={2}
                 marginBottom={1}
                 paddingLeft={2}

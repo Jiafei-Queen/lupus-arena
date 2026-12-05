@@ -1,5 +1,40 @@
+import type {
+  KeyEvent,
+  ScrollAcceleration,
+  ScrollBoxRenderable,
+} from "@opentui/core";
 import type { ReactNode } from "react";
 import { GLYPH, useTheme } from "../theme.ts";
+
+/**
+ * Fixed-step mouse wheel scroll acceleration returning an exact line count per wheel notch.
+ */
+export function createFixedScrollAccel(lines: number): ScrollAcceleration {
+  const step = Math.max(1, Math.round(lines));
+  return {
+    tick: () => step,
+    reset: () => {},
+  };
+}
+
+/**
+ * Overrides ScrollBox's default 1/5-viewport keyboard step so ↑/↓/j/k scroll by `scrollLines` rows.
+ */
+export function handleScrollBoxKeyDown(
+  key: KeyEvent,
+  scrollBox: ScrollBoxRenderable | null,
+  scrollLines: number,
+): void {
+  if (!scrollBox) return;
+  const step = Math.max(1, Math.round(scrollLines));
+  if (key.name === "up" || key.name === "k") {
+    key.preventDefault();
+    scrollBox.scrollBy(-step, "absolute");
+  } else if (key.name === "down" || key.name === "j") {
+    key.preventDefault();
+    scrollBox.scrollBy(step, "absolute");
+  }
+}
 
 /**
  * Borderless tonal header strip capping a floating panel card.

@@ -1,6 +1,21 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { GameRunner, MemoryEventStore } from "@lupus/runtime";
-import { discoverLineupProfiles } from "../config.ts";
+import { createFixedScrollAccel } from "../components/ui.tsx";
+import {
+  DEFAULT_TUI_SETTINGS,
+  discoverLineupProfiles,
+  getProfilesConfigPath,
+  getTuiConfigPath,
+  loadTuiSettings,
+  MAX_MESSAGE_WIDTH,
+  MAX_SCROLL_LINES,
+  MIN_MESSAGE_WIDTH,
+  MIN_SCROLL_LINES,
+  saveTuiSettings,
+} from "../config.ts";
 import { createDemoBotController } from "../demo-bot.ts";
 import { extractSeatThoughts, formatEvent } from "../format.ts";
 import {
@@ -98,5 +113,171 @@ describe("@lupus/tui helpers & demo bot", () => {
     expect(sysDetected.bg.canvas).toBe("transparent");
     expect(sysDetected.roles.werewolf).toBe("#f38ba8");
     expect(sysDetected.bg.panel).toMatch(/^#[0-9a-fA-F]{6}$/);
+  });
+
+  test("resolves cross-platform tui.json and profiles.json paths (POSIX & Windows %APPDATA%)", () => {
+    expect(
+      getTuiConfigPath("linux", { HOME: "/home/alice" }, "/home/alice"),
+    ).toBe(join("/home/alice", ".config", "lupus", "tui.json"));
+    expect(
+      getProfilesConfigPath("linux", { HOME: "/home/alice" }, "/home/alice"),
+    ).toBe(join("/home/alice", ".config", "lupus", "profiles.json"));
+
+    expect(
+      getTuiConfigPath(
+        "linux",
+        { HOME: "/home/alice", XDG_CONFIG_HOME: "/home/alice/.xdg" },
+        "/home/alice",
+      ),
+    ).toBe(join("/home/alice/.xdg", "lupus", "tui.json"));
+    expect(
+      getProfilesConfigPath(
+        "linux",
+        { HOME: "/home/alice", XDG_CONFIG_HOME: "/home/alice/.xdg" },
+        "/home/alice",
+      ),
+    ).toBe(join("/home/alice/.xdg", "lupus", "profiles.json"));
+
+    expect(
+      getTuiConfigPath(
+        "win32",
+        { APPDATA: "C:\\Users\\Alice\\AppData\\Roaming" },
+        "C:\\Users\\Alice",
+      ),
+    ).toBe(join("C:\\Users\\Alice\\AppData\\Roaming", "lupus", "tui.json"));
+    expect(
+      getProfilesConfigPath(
+        "win32",
+        { APPDATA: "C:\\Users\\Alice\\AppData\\Roaming" },
+        "C:\\Users\\Alice",
+      ),
+    ).toBe(join("C:\\Users\\Alice\\AppData\\Roaming", "lupus", "profiles.json"));
+
+    expect(
+      getTuiConfigPath("win32", {}, "C:\\Users\\Alice"),
+    ).toBe(join("C:\\Users\\Alice", "AppData", "Roaming", "lupus", "tui.json"));
+    expect(
+      getProfilesConfigPath("win32", {}, "C:\\Users\\Alice"),
+    ).toBe(join("C:\\Users\\Alice", "AppData", "Roaming", "lupus", "profiles.json"));
+  });
+
+  test("keeps tui.json settings separate from profiles.json and validates values", () => {
+    const dir = mkdtempSync(join(tmpdir(), "lupus-tui-config-"));
+    const tuiPath = join(dir, "nested", "tui.json");
+    const profilesPath = join(dir, "nested", "profiles.json");
+    const prevEnvTheme = process.env.LUPUS_THEME;
+    delete process.env.LUPUS_THEME;
+
+    try {
+      // Missing tui.json falls back to defaults
+      expect(loadTuiSettings(tuiPath)).toEqual(DEFAULT_TUI_SETTINGS);
+
+      // Persist TUI settings into tui.json
+      saveTuiSettings(
+        {
+          presetId: "9p-standard",
+          mode: "human",
+          humanSeat: 8,
+          profileId: "custom:deepseek",
+          theme: "tokyo-night",
+          saveReplay: false,
+          messageWidth: 96,
+          scrollLines: 5,
+        },
+        tuiPath,
+      );
+
+      // Write model/provider config into profiles.json separately
+      writeFileSync(
+        profilesPath,
+        JSON.stringify(
+          {
+            defaults: { headers: { "x-test": "1" } },
+            profiles: [
+              {
+                id: "deepseek",
+                name: "DeepSeek",
+                models: [
+                  {
+                    provider: "openai-compatible",
+                    modelId: "deepseek-chat",
+                    baseURL: "https://example.com/v1",
+                  },
+                ],
+              },
+            ],
+          },
+          null,
+          2,
+        ),
+        "utf8",
+      );
+
+      // Partial update to tui.json updates only TUI settings
+      saveTuiSettings({ messageWidth: 108, scrollLines: 6 }, tuiPath);
+
+      const loaded = loadTuiSettings(tuiPath);
+      expect(loaded.presetId).toBe("9p-standard");
+      expect(loaded.mode).toBe("human");
+      expect(loaded.humanSeat).toBe(8);
+      expect(loaded.profileId).toBe("custom:deepseek");
+      expect(loaded.theme).toBe("tokyo-night");
+      expect(loaded.saveReplay).toBe(false);
+      expect(loaded.messageWidth).toBe(108);
+      expect(loaded.scrollLines).toBe(6);
+
+      // tui.json contains only TUI settings (no defaults/profiles)
+      const rawTui = JSON.parse(readFileSync(tuiPath, "utf8")) as Record<string, unknown>;
+      expect(rawTui.defaults).toBeUndefined();
+      expect(rawTui.profiles).toBeUndefined();
+
+      // discoverLineupProfiles reads custom profiles from profiles.json
+      const profiles = discoverLineupProfiles(profilesPath);
+      expect(profiles.some((p) => p.id === "custom:deepseek")).toBe(true);
+
+      // Out-of-range values are clamped on load
+      writeFileSync(
+        tuiPath,
+        JSON.stringify({
+          presetId: "6p-standard",
+          humanSeat: 99,
+          messageWidth: 10,
+          scrollLines: 999,
+        }),
+        "utf8",
+      );
+      const clampedLow = loadTuiSettings(tuiPath);
+      expect(clampedLow.humanSeat).toBe(6);
+      expect(clampedLow.messageWidth).toBe(MIN_MESSAGE_WIDTH);
+      expect(clampedLow.scrollLines).toBe(MAX_SCROLL_LINES);
+
+      writeFileSync(
+        tuiPath,
+        JSON.stringify({
+          messageWidth: 999,
+          scrollLines: 0,
+        }),
+        "utf8",
+      );
+      const clampedHigh = loadTuiSettings(tuiPath);
+      expect(clampedHigh.messageWidth).toBe(MAX_MESSAGE_WIDTH);
+      expect(clampedHigh.scrollLines).toBe(MIN_SCROLL_LINES);
+    } finally {
+      if (prevEnvTheme !== undefined) {
+        process.env.LUPUS_THEME = prevEnvTheme;
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("createFixedScrollAccel returns configured scroll lines per notch", () => {
+    const accel = createFixedScrollAccel(4);
+    expect(accel.tick()).toBe(4);
+    expect(accel.tick()).toBe(4);
+    accel.reset();
+    expect(accel.tick()).toBe(4);
+
+    const minAccel = createFixedScrollAccel(0);
+    expect(minAccel.tick()).toBe(1);
   });
 });

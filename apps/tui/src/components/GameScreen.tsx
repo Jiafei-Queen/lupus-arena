@@ -34,6 +34,8 @@ import { KeycapFooter } from "./ui.tsx";
 interface GameScreenProps {
   config: GameLaunchConfig;
   profile: LineupProfile;
+  messageWidth: number;
+  scrollLines: number;
   onExitToLobby: () => void;
 }
 
@@ -42,6 +44,8 @@ type FocusPane = "seats" | "feed" | "inspector";
 export function GameScreen({
   config,
   profile,
+  messageWidth,
+  scrollLines,
   onExitToLobby,
 }: GameScreenProps) {
   const { theme, cycleTheme } = useTheme();
@@ -421,6 +425,7 @@ export function GameScreen({
             playerSelf={playerView?.self}
             events={displayEvents}
             liveThought={useGodPerspective ? liveThoughts[selectedSeat] : undefined}
+            scrollLines={scrollLines}
             focused={focusPane === "inspector"}
             onFocus={() => setFocusPane("inspector")}
           />
@@ -434,6 +439,8 @@ export function GameScreen({
             liveThoughts={useGodPerspective ? liveThoughts : undefined}
             showThoughts={showThoughts}
             showDetails={showDetails}
+            messageWidth={messageWidth}
+            scrollLines={scrollLines}
             focused={focusPane === "feed"}
             title={useGodPerspective ? "上帝视角" : "对局记录"}
             onFocus={() => setFocusPane("feed")}

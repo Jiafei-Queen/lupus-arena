@@ -12,10 +12,17 @@ import { KeycapFooter } from "./ui.tsx";
 
 interface ReplayScreenProps {
   filePath: string;
+  messageWidth: number;
+  scrollLines: number;
   onExitToLobby: () => void;
 }
 
-export function ReplayScreen({ filePath, onExitToLobby }: ReplayScreenProps) {
+export function ReplayScreen({
+  filePath,
+  messageWidth,
+  scrollLines,
+  onExitToLobby,
+}: ReplayScreenProps) {
   const { theme, cycleTheme } = useTheme();
   const [meta, setMeta] = useState<GameReplayMeta | null>(null);
   const [allEvents, setAllEvents] = useState<GameEvent[]>([]);
@@ -273,6 +280,7 @@ export function ReplayScreen({ filePath, onExitToLobby }: ReplayScreenProps) {
             selectedSeat={selectedSeat}
             godSeat={seats.find((s) => s.seat === selectedSeat)}
             events={visibleEvents}
+            scrollLines={scrollLines}
             focused={focusPane === "inspector"}
             onFocus={() => setFocusPane("inspector")}
           />
@@ -282,6 +290,8 @@ export function ReplayScreen({ filePath, onExitToLobby }: ReplayScreenProps) {
           seats={seats}
           showThoughts={showThoughts}
           showDetails={showDetails}
+          messageWidth={messageWidth}
+          scrollLines={scrollLines}
           focused={focusPane === "feed"}
           title={`回放  ${basename(filePath)}`}
           onFocus={() => setFocusPane("feed")}

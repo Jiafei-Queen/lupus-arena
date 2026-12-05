@@ -1,5 +1,7 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { PRESETS } from "@lupus/core";
 import type { PresetId, SeatId } from "@lupus/protocol";
 import type {
   AgentModelConfig,
@@ -7,6 +9,16 @@ import type {
   ProviderOptionsMap,
   ReasoningEffort,
 } from "@lupus/runtime";
+import { DEFAULT_THEME_ID, resolveThemeId, type ThemeId } from "./theme.ts";
+
+export const DEFAULT_MESSAGE_WIDTH = 76;
+export const MIN_MESSAGE_WIDTH = 40;
+export const MAX_MESSAGE_WIDTH = 200;
+export const MESSAGE_WIDTH_STEP = 4;
+
+export const DEFAULT_SCROLL_LINES = 3;
+export const MIN_SCROLL_LINES = 1;
+export const MAX_SCROLL_LINES = 20;
 
 export interface SeatModelSpec {
   label: string;
@@ -34,6 +46,30 @@ export interface GameLaunchConfig {
   saveReplay: boolean;
   seed?: number;
 }
+
+export interface TuiSettings {
+  presetId: PresetId;
+  mode: "spectator" | "human";
+  humanSeat: SeatId;
+  humanName: string;
+  profileId: string;
+  theme: ThemeId;
+  saveReplay: boolean;
+  messageWidth: number;
+  scrollLines: number;
+}
+
+export const DEFAULT_TUI_SETTINGS: TuiSettings = {
+  presetId: "6p-standard",
+  mode: "spectator",
+  humanSeat: 1,
+  humanName: "玩家",
+  profileId: "demo",
+  theme: DEFAULT_THEME_ID,
+  saveReplay: true,
+  messageWidth: DEFAULT_MESSAGE_WIDTH,
+  scrollLines: DEFAULT_SCROLL_LINES,
+};
 
 interface RequestParamsConfig {
   temperature?: number;
@@ -69,8 +105,20 @@ interface CustomModelEntry extends RequestParamsConfig {
   persona?: string;
 }
 
-interface CustomConfigFile {
+interface TuiConfigFile {
+  presetId?: string;
+  mode?: string;
+  humanSeat?: number;
+  humanName?: string;
+  profileId?: string;
   theme?: string;
+  saveReplay?: boolean;
+  messageWidth?: number;
+  scrollLines?: number;
+  [key: string]: unknown;
+}
+
+interface ProfilesConfigFile {
   defaults?: RequestParamsConfig;
   profiles?: Array<
     RequestParamsConfig & {
@@ -80,6 +128,172 @@ interface CustomConfigFile {
       models: CustomModelEntry[];
     }
   >;
+}
+
+export function getLupusConfigDir(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  homeDir: string = homedir(),
+): string {
+  if (platform === "win32") {
+    const appData = env.APPDATA || join(homeDir, "AppData", "Roaming");
+    return join(appData, "lupus");
+  }
+  if (env.XDG_CONFIG_HOME) {
+    return join(env.XDG_CONFIG_HOME, "lupus");
+  }
+  return join(env.HOME || homeDir, ".config", "lupus");
+}
+
+export function getTuiConfigPath(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  homeDir: string = homedir(),
+): string {
+  return join(getLupusConfigDir(platform, env, homeDir), "tui.json");
+}
+
+export function getProfilesConfigPath(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  homeDir: string = homedir(),
+): string {
+  return join(getLupusConfigDir(platform, env, homeDir), "profiles.json");
+}
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+function isPresetId(value: unknown): value is PresetId {
+  return typeof value === "string" && value in PRESETS;
+}
+
+function readJsonObject(filePath: string): Record<string, unknown> | null {
+  if (!existsSync(filePath)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Ignore malformed config file
+  }
+  return null;
+}
+
+export function loadTuiSettings(configPath: string = getTuiConfigPath()): TuiSettings {
+  const raw = readJsonObject(configPath) as TuiConfigFile | null;
+  const presetId: PresetId = isPresetId(raw?.presetId)
+    ? raw.presetId
+    : DEFAULT_TUI_SETTINGS.presetId;
+  const seatCount = PRESETS[presetId].roles.length;
+  const mode: "spectator" | "human" =
+    raw?.mode === "human" || raw?.mode === "spectator"
+      ? raw.mode
+      : DEFAULT_TUI_SETTINGS.mode;
+  const humanSeat = clampInt(
+    raw?.humanSeat,
+    1,
+    seatCount,
+    DEFAULT_TUI_SETTINGS.humanSeat,
+  );
+  const humanName =
+    typeof raw?.humanName === "string" && raw.humanName.trim()
+      ? raw.humanName.trim()
+      : DEFAULT_TUI_SETTINGS.humanName;
+  const profileId =
+    typeof raw?.profileId === "string" && raw.profileId.trim()
+      ? raw.profileId.trim()
+      : DEFAULT_TUI_SETTINGS.profileId;
+  const rawTheme = process.env.LUPUS_THEME || raw?.theme;
+  const theme = resolveThemeId(rawTheme);
+  const saveReplay =
+    typeof raw?.saveReplay === "boolean"
+      ? raw.saveReplay
+      : DEFAULT_TUI_SETTINGS.saveReplay;
+  const messageWidth = clampInt(
+    raw?.messageWidth,
+    MIN_MESSAGE_WIDTH,
+    MAX_MESSAGE_WIDTH,
+    DEFAULT_TUI_SETTINGS.messageWidth,
+  );
+  const scrollLines = clampInt(
+    raw?.scrollLines,
+    MIN_SCROLL_LINES,
+    MAX_SCROLL_LINES,
+    DEFAULT_TUI_SETTINGS.scrollLines,
+  );
+
+  return {
+    presetId,
+    mode,
+    humanSeat,
+    humanName,
+    profileId,
+    theme,
+    saveReplay,
+    messageWidth,
+    scrollLines,
+  };
+}
+
+export function saveTuiSettings(
+  settings: Partial<TuiSettings>,
+  configPath: string = getTuiConfigPath(),
+): void {
+  try {
+    const existing = readJsonObject(configPath) ?? {};
+    const merged: Record<string, unknown> = { ...existing };
+
+    if (settings.presetId !== undefined && isPresetId(settings.presetId)) {
+      merged.presetId = settings.presetId;
+    }
+    if (settings.mode === "spectator" || settings.mode === "human") {
+      merged.mode = settings.mode;
+    }
+    if (settings.humanSeat !== undefined) {
+      const targetPreset: PresetId = isPresetId(merged.presetId)
+        ? merged.presetId
+        : DEFAULT_TUI_SETTINGS.presetId;
+      const maxSeat = PRESETS[targetPreset].roles.length;
+      merged.humanSeat = clampInt(settings.humanSeat, 1, maxSeat, 1);
+    }
+    if (typeof settings.humanName === "string" && settings.humanName.trim()) {
+      merged.humanName = settings.humanName.trim();
+    }
+    if (typeof settings.profileId === "string" && settings.profileId.trim()) {
+      merged.profileId = settings.profileId.trim();
+    }
+    if (settings.theme !== undefined) {
+      merged.theme = resolveThemeId(settings.theme);
+    }
+    if (typeof settings.saveReplay === "boolean") {
+      merged.saveReplay = settings.saveReplay;
+    }
+    if (settings.messageWidth !== undefined) {
+      merged.messageWidth = clampInt(
+        settings.messageWidth,
+        MIN_MESSAGE_WIDTH,
+        MAX_MESSAGE_WIDTH,
+        DEFAULT_MESSAGE_WIDTH,
+      );
+    }
+    if (settings.scrollLines !== undefined) {
+      merged.scrollLines = clampInt(
+        settings.scrollLines,
+        MIN_SCROLL_LINES,
+        MAX_SCROLL_LINES,
+        DEFAULT_SCROLL_LINES,
+      );
+    }
+
+    mkdirSync(dirname(configPath), { recursive: true });
+    writeFileSync(configPath, `${JSON.stringify(merged, null, 2)}\n`, "utf8");
+  } catch {
+    // Ignore filesystem errors so TUI never crashes on read-only environments
+  }
 }
 
 function parseOptionalNumber(val: string | undefined): number | undefined {
@@ -260,18 +474,15 @@ const DEFAULT_ENV_MODELS: Array<{
   },
 ];
 
-function loadCustomConfigProfiles(): LineupProfile[] {
-  const candidates = [
-    resolve(process.cwd(), "lupus.config.json"),
-    process.env.HOME
-      ? join(process.env.HOME, ".config", "lupus", "config.json")
-      : "",
-  ].filter(Boolean);
+function loadCustomConfigProfiles(profilesPath?: string): LineupProfile[] {
+  const candidates = profilesPath
+    ? [profilesPath]
+    : [resolve(process.cwd(), "lupus.profiles.json"), getProfilesConfigPath()];
 
   for (const filePath of candidates) {
     if (!existsSync(filePath)) continue;
     try {
-      const raw = JSON.parse(readFileSync(filePath, "utf8")) as CustomConfigFile;
+      const raw = JSON.parse(readFileSync(filePath, "utf8")) as ProfilesConfigFile;
       if (!Array.isArray(raw.profiles)) continue;
       const envDefaults = getEnvRequestDefaults();
 
@@ -301,7 +512,7 @@ function loadCustomConfigProfiles(): LineupProfile[] {
   return [];
 }
 
-export function discoverLineupProfiles(): LineupProfile[] {
+export function discoverLineupProfiles(profilesPath?: string): LineupProfile[] {
   const profiles: LineupProfile[] = [
     {
       id: "demo",
@@ -312,7 +523,7 @@ export function discoverLineupProfiles(): LineupProfile[] {
   ];
 
   // Custom config profiles first (after demo)
-  profiles.push(...loadCustomConfigProfiles());
+  profiles.push(...loadCustomConfigProfiles(profilesPath));
 
   const envDefaults = getEnvRequestDefaults();
 
@@ -374,22 +585,13 @@ export function discoverLineupProfiles(): LineupProfile[] {
   return profiles;
 }
 
-export function discoverDefaultThemeName(): string | undefined {
+export function discoverDefaultThemeName(configPath: string = getTuiConfigPath()): string | undefined {
   if (process.env.LUPUS_THEME) {
     return process.env.LUPUS_THEME;
   }
-  const customConfigPath = resolve(process.cwd(), "lupus.config.json");
-  if (existsSync(customConfigPath)) {
-    try {
-      const parsed = JSON.parse(
-        readFileSync(customConfigPath, "utf8"),
-      ) as CustomConfigFile;
-      if (typeof parsed.theme === "string" && parsed.theme.trim()) {
-        return parsed.theme.trim();
-      }
-    } catch {
-      // Ignore malformed config
-    }
+  const parsed = readJsonObject(configPath) as TuiConfigFile | null;
+  if (typeof parsed?.theme === "string" && parsed.theme.trim()) {
+    return parsed.theme.trim();
   }
   return undefined;
 }

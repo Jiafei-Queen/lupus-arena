@@ -1,15 +1,18 @@
 import type { TerminalColors } from "@opentui/core";
 import { useRenderer } from "@opentui/react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  discoverDefaultThemeName,
+  DEFAULT_TUI_SETTINGS,
   discoverLineupProfiles,
+  loadTuiSettings,
+  saveTuiSettings,
   type GameLaunchConfig,
+  type TuiSettings,
 } from "./config.ts";
 import { GameScreen } from "./components/GameScreen.tsx";
 import { Lobby } from "./components/Lobby.tsx";
 import { ReplayScreen } from "./components/ReplayScreen.tsx";
-import { resolveThemeId, ThemeProvider, type ThemeId } from "./theme.ts";
+import { ThemeProvider, type ThemeId } from "./theme.ts";
 
 export interface AppProps {
   initialReplayPath?: string;
@@ -21,23 +24,35 @@ type Screen =
   | { kind: "game"; config: GameLaunchConfig }
   | { kind: "replay"; filePath: string };
 
-const DEFAULT_CONFIG: GameLaunchConfig = {
-  presetId: "6p-standard",
-  mode: "spectator",
-  humanSeat: 1,
-  humanName: "玩家",
+const DEMO_LAUNCH_CONFIG: GameLaunchConfig = {
+  presetId: DEFAULT_TUI_SETTINGS.presetId,
+  mode: DEFAULT_TUI_SETTINGS.mode,
+  humanSeat: DEFAULT_TUI_SETTINGS.humanSeat,
+  humanName: DEFAULT_TUI_SETTINGS.humanName,
   profileId: "demo",
-  saveReplay: true,
+  saveReplay: DEFAULT_TUI_SETTINGS.saveReplay,
 };
 
 export function App({ initialReplayPath, autoStartDemo }: AppProps) {
   const renderer = useRenderer();
   const profiles = useMemo(() => discoverLineupProfiles(), []);
-  const [lastConfig, setLastConfig] = useState<GameLaunchConfig>(DEFAULT_CONFIG);
-  const [themeId, setThemeId] = useState<ThemeId>(() =>
-    resolveThemeId(discoverDefaultThemeName()),
-  );
+  const [settings, setSettings] = useState<TuiSettings>(() => loadTuiSettings());
   const [systemPalette, setSystemPalette] = useState<TerminalColors | null>(null);
+
+  const updateSettings = useCallback((patch: Partial<TuiSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      saveTuiSettings(next);
+      return next;
+    });
+  }, []);
+
+  const handleChangeTheme = useCallback(
+    (nextTheme: ThemeId) => {
+      updateSettings({ theme: nextTheme });
+    },
+    [updateSettings],
+  );
 
   useEffect(() => {
     let active = true;
@@ -59,7 +74,7 @@ export function App({ initialReplayPath, autoStartDemo }: AppProps) {
       return { kind: "replay", filePath: initialReplayPath };
     }
     if (autoStartDemo) {
-      return { kind: "game", config: DEFAULT_CONFIG };
+      return { kind: "game", config: DEMO_LAUNCH_CONFIG };
     }
     return { kind: "lobby" };
   });
@@ -72,9 +87,17 @@ export function App({ initialReplayPath, autoStartDemo }: AppProps) {
   let content = (
     <Lobby
       profiles={profiles}
-      initialConfig={lastConfig}
+      settings={settings}
+      onUpdateSettings={updateSettings}
       onStartGame={(cfg) => {
-        setLastConfig(cfg);
+        updateSettings({
+          presetId: cfg.presetId,
+          mode: cfg.mode,
+          humanSeat: cfg.humanSeat,
+          humanName: cfg.humanName,
+          profileId: cfg.profileId,
+          saveReplay: cfg.saveReplay,
+        });
         setScreen({ kind: "game", config: cfg });
       }}
       onOpenReplay={(filePath) => setScreen({ kind: "replay", filePath })}
@@ -89,6 +112,8 @@ export function App({ initialReplayPath, autoStartDemo }: AppProps) {
       <GameScreen
         config={screen.config}
         profile={profile}
+        messageWidth={settings.messageWidth}
+        scrollLines={settings.scrollLines}
         onExitToLobby={() => setScreen({ kind: "lobby" })}
       />
     );
@@ -96,6 +121,8 @@ export function App({ initialReplayPath, autoStartDemo }: AppProps) {
     content = (
       <ReplayScreen
         filePath={screen.filePath}
+        messageWidth={settings.messageWidth}
+        scrollLines={settings.scrollLines}
         onExitToLobby={() => setScreen({ kind: "lobby" })}
       />
     );
@@ -103,8 +130,8 @@ export function App({ initialReplayPath, autoStartDemo }: AppProps) {
 
   return (
     <ThemeProvider
-      themeId={themeId}
-      onChangeTheme={setThemeId}
+      themeId={settings.theme}
+      onChangeTheme={handleChangeTheme}
       systemPalette={systemPalette}
     >
       {content}

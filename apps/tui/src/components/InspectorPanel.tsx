@@ -1,9 +1,12 @@
+import type { ScrollBoxRenderable } from "@opentui/core";
 import type {
   GameEvent,
   GodSeatInfo,
   PlayerSelfInfo,
   SeatId,
 } from "@lupus/protocol";
+import { useMemo, useRef } from "react";
+import { DEFAULT_SCROLL_LINES } from "../config.ts";
 import {
   CAMP_LABELS,
   DEATH_CAUSE_LABELS,
@@ -12,7 +15,11 @@ import {
   TOOL_LABELS,
 } from "../format.ts";
 import { BLOCK_RAIL_CHARS, GLYPH, useTheme } from "../theme.ts";
-import { PaneHeader } from "./ui.tsx";
+import {
+  createFixedScrollAccel,
+  handleScrollBoxKeyDown,
+  PaneHeader,
+} from "./ui.tsx";
 
 interface InspectorPanelProps {
   mode: "god" | "player";
@@ -21,6 +28,7 @@ interface InspectorPanelProps {
   playerSelf?: PlayerSelfInfo;
   events: GameEvent[];
   liveThought?: string;
+  scrollLines?: number;
   focused: boolean;
   onFocus?: () => void;
 }
@@ -32,10 +40,16 @@ export function InspectorPanel({
   playerSelf,
   events,
   liveThought,
+  scrollLines = DEFAULT_SCROLL_LINES,
   focused,
   onFocus,
 }: InspectorPanelProps) {
   const { theme } = useTheme();
+  const scrollRef = useRef<ScrollBoxRenderable | null>(null);
+  const scrollAccel = useMemo(
+    () => createFixedScrollAccel(scrollLines),
+    [scrollLines],
+  );
 
   if (mode === "player" && playerSelf) {
     const privateEvents = events.filter(
@@ -151,9 +165,12 @@ export function InspectorPanel({
           </text>
         </box>
         <scrollbox
+          ref={scrollRef}
           focused={focused}
           stickyScroll
           stickyStart="bottom"
+          scrollAcceleration={scrollAccel}
+          onKeyDown={(key) => handleScrollBoxKeyDown(key, scrollRef.current, scrollLines)}
           style={{
             flexGrow: 1,
             paddingLeft: 1,
@@ -285,9 +302,12 @@ export function InspectorPanel({
       </box>
 
       <scrollbox
+        ref={scrollRef}
         focused={focused}
         stickyScroll
         stickyStart="bottom"
+        scrollAcceleration={scrollAccel}
+        onKeyDown={(key) => handleScrollBoxKeyDown(key, scrollRef.current, scrollLines)}
         style={{
           flexGrow: 1,
           paddingLeft: 1,

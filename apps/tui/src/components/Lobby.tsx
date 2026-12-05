@@ -4,15 +4,22 @@ import { useKeyboard } from "@opentui/react";
 import { useState, type ReactNode } from "react";
 import {
   listReplayFiles,
+  MAX_MESSAGE_WIDTH,
+  MAX_SCROLL_LINES,
+  MESSAGE_WIDTH_STEP,
+  MIN_MESSAGE_WIDTH,
+  MIN_SCROLL_LINES,
   type GameLaunchConfig,
   type LineupProfile,
+  type TuiSettings,
 } from "../config.ts";
 import { GLYPH, THEME_IDS, useTheme } from "../theme.ts";
 import { KeycapFooter, PaneHeader } from "./ui.tsx";
 
 interface LobbyProps {
   profiles: LineupProfile[];
-  initialConfig: GameLaunchConfig;
+  settings: TuiSettings;
+  onUpdateSettings: (patch: Partial<TuiSettings>) => void;
   onStartGame: (config: GameLaunchConfig) => void;
   onOpenReplay: (filePath: string) => void;
   onQuit: () => void;
@@ -26,27 +33,38 @@ type MenuRow =
   | "humanSeat"
   | "profile"
   | "theme"
+  | "messageWidth"
+  | "scrollLines"
   | "saveReplay"
   | "start"
   | "replay";
 
 export function Lobby({
   profiles,
-  initialConfig,
+  settings,
+  onUpdateSettings,
   onStartGame,
   onOpenReplay,
   onQuit,
 }: LobbyProps) {
   const { theme, themeId, cycleTheme } = useTheme();
-  const [presetId, setPresetId] = useState<PresetId>(initialConfig.presetId);
-  const [mode, setMode] = useState<"spectator" | "human">(initialConfig.mode);
-  const [humanSeat, setHumanSeat] = useState<number>(initialConfig.humanSeat);
-  const [profileIndex, setProfileIndex] = useState<number>(() => {
-    const idx = profiles.findIndex((p) => p.id === initialConfig.profileId);
-    return idx >= 0 ? idx : 0;
-  });
-  const [saveReplay, setSaveReplay] = useState<boolean>(initialConfig.saveReplay);
   const [cursor, setCursor] = useState<number>(0);
+
+  const {
+    presetId,
+    mode,
+    humanSeat,
+    humanName,
+    profileId,
+    saveReplay,
+    messageWidth,
+    scrollLines,
+  } = settings;
+
+  const profileIndex = Math.max(
+    0,
+    profiles.findIndex((p) => p.id === profileId),
+  );
 
   const replays = listReplayFiles();
   const seatCount = PRESETS[presetId].roles.length;
@@ -60,6 +78,8 @@ export function Lobby({
     ...(mode === "human" ? (["humanSeat"] as const) : []),
     "profile",
     "theme",
+    "messageWidth",
+    "scrollLines",
     "saveReplay",
     "start",
     ...(replays.length > 0 ? (["replay"] as const) : []),
@@ -68,31 +88,63 @@ export function Lobby({
   const activeRow = rows[Math.min(cursor, rows.length - 1)] ?? "start";
   const isConfigFocused = activeRow !== "start" && activeRow !== "replay";
 
-  const cycleRow = (row: MenuRow, dir: -1 | 1) => {
+  const cycleRow = (row: MenuRow, dir: -1 | 1, wrapNumeric = false) => {
     switch (row) {
       case "preset": {
         const idx = PRESET_IDS.indexOf(presetId);
         const next = PRESET_IDS[(idx + dir + PRESET_IDS.length) % PRESET_IDS.length]!;
-        setPresetId(next);
-        if (humanSeat > PRESETS[next].roles.length) {
-          setHumanSeat(1);
-        }
+        const nextSeatCount = PRESETS[next].roles.length;
+        onUpdateSettings({
+          presetId: next,
+          ...(humanSeat > nextSeatCount ? { humanSeat: 1 } : {}),
+        });
         break;
       }
       case "mode":
-        setMode((m) => (m === "spectator" ? "human" : "spectator"));
+        onUpdateSettings({ mode: mode === "spectator" ? "human" : "spectator" });
         break;
       case "humanSeat":
-        setHumanSeat((s) => ((s - 1 + dir + seatCount) % seatCount) + 1);
+        onUpdateSettings({
+          humanSeat: ((clampedHumanSeat - 1 + dir + seatCount) % seatCount) + 1,
+        });
         break;
-      case "profile":
-        setProfileIndex((i) => (i + dir + profiles.length) % profiles.length);
+      case "profile": {
+        const nextIdx = (profileIndex + dir + profiles.length) % profiles.length;
+        const nextProfile = profiles[nextIdx] ?? profiles[0]!;
+        onUpdateSettings({ profileId: nextProfile.id });
         break;
+      }
       case "theme":
         cycleTheme(dir);
         break;
+      case "messageWidth": {
+        let nextWidth = messageWidth + dir * MESSAGE_WIDTH_STEP;
+        if (wrapNumeric && dir > 0 && messageWidth >= MAX_MESSAGE_WIDTH) {
+          nextWidth = MIN_MESSAGE_WIDTH;
+        } else {
+          nextWidth = Math.max(
+            MIN_MESSAGE_WIDTH,
+            Math.min(MAX_MESSAGE_WIDTH, nextWidth),
+          );
+        }
+        onUpdateSettings({ messageWidth: nextWidth });
+        break;
+      }
+      case "scrollLines": {
+        let nextLines = scrollLines + dir;
+        if (wrapNumeric && dir > 0 && scrollLines >= MAX_SCROLL_LINES) {
+          nextLines = MIN_SCROLL_LINES;
+        } else {
+          nextLines = Math.max(
+            MIN_SCROLL_LINES,
+            Math.min(MAX_SCROLL_LINES, nextLines),
+          );
+        }
+        onUpdateSettings({ scrollLines: nextLines });
+        break;
+      }
       case "saveReplay":
-        setSaveReplay((v) => !v);
+        onUpdateSettings({ saveReplay: !saveReplay });
         break;
       case "start":
       case "replay":
@@ -131,14 +183,14 @@ export function Lobby({
           presetId,
           mode,
           humanSeat: clampedHumanSeat,
-          humanName: initialConfig.humanName || "玩家",
+          humanName: humanName || "玩家",
           profileId: selectedProfile.id,
           saveReplay,
         });
       } else if (activeRow === "replay" && replays[0]) {
         onOpenReplay(replays[0].path);
       } else {
-        cycleRow(activeRow, 1);
+        cycleRow(activeRow, 1, true);
       }
     }
   });
@@ -337,6 +389,22 @@ export function Lobby({
                   <span fg={theme.accent.slateBlue}>{`${GLYPH.swatch} `}</span>
                   <span fg={theme.accent.plum}>{`${GLYPH.swatch}  `}</span>
                   <span fg={theme.ink.muted}>{`${themeIndex}/${THEME_IDS.length}`}</span>
+                </text>,
+              )}
+              {renderRow(
+                "messageWidth",
+                "消息宽度",
+                `${messageWidth} 字符`,
+                <text fg={theme.ink.muted}>
+                  {`${MIN_MESSAGE_WIDTH}–${MAX_MESSAGE_WIDTH} · ±${MESSAGE_WIDTH_STEP}`}
+                </text>,
+              )}
+              {renderRow(
+                "scrollLines",
+                "滚动行数",
+                `${scrollLines} 行/次`,
+                <text fg={theme.ink.muted}>
+                  {`${MIN_SCROLL_LINES}–${MAX_SCROLL_LINES} 行`}
                 </text>,
               )}
               {renderRow(
