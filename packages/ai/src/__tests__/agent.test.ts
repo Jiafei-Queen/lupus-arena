@@ -4,6 +4,7 @@ import type { PlayerView } from "@lupus/protocol";
 import {
   AIConnectionError,
   buildContextId,
+  buildCurrentTurnPrompt,
   buildHistoryMessages,
   buildProviderOptions,
   buildSystemPrompt,
@@ -87,6 +88,31 @@ describe("@lupus/ai adapter", () => {
     const history = buildHistoryMessages(view);
     expect(history.length).toBe(1);
     expect(history[0]?.role).toBe("user");
+  });
+
+  it("includes only seat numbers in prompts without leaking player or model names", () => {
+    const view = makeSamplePlayerView();
+    view.seats[3] = { seat: 4, name: "玩家", kind: "human", alive: true };
+    const startEvent = view.events[0]!;
+    if (startEvent.type === "game_started") {
+      startEvent.players[3] = { seat: 4, name: "玩家", kind: "human" };
+    }
+
+    const sys = buildSystemPrompt(view);
+    const historyText = buildHistoryMessages(view)
+      .map((m) => String(m.content))
+      .join("\n");
+    const turn = buildCurrentTurnPrompt(view);
+    const combined = `${sys}\n${historyText}\n${turn}`;
+
+    expect(sys).toContain("- 座位号：3 号");
+    expect(historyText).toContain("玩家座位：1号、2号、3号、4号、5号、6号。");
+    expect(turn).toContain("- 存活玩家：1号、2号、3号、4号、5号、6号");
+    expect(combined).not.toContain("Seer-AI");
+    expect(combined).not.toContain("玩家)");
+    expect(combined).not.toContain("（Seer-AI）");
+    expect(combined).not.toContain("P1");
+    expect(combined).not.toContain("P4");
   });
 
   it("retries on validation failure and succeeds when model corrects target", async () => {

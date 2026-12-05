@@ -53,7 +53,7 @@ export function buildSystemPrompt(view: PlayerView, persona?: string): string {
     describePresetRules(presetId),
     "",
     "## 你的身份",
-    `- 座位号：${self.seat} 号（${self.name}）`,
+    `- 座位号：${self.seat} 号`,
     `- 底牌身份：${roleLabel}`,
     `- 阵营目标：${campGoal}`,
     wolfInfo,
@@ -85,7 +85,7 @@ function formatExternalEvent(event: GameEvent, selfSeat: number): string | null 
   switch (event.type) {
     case "game_started": {
       const list = event.players
-        .map((p) => `${p.seat}号(${p.name})`)
+        .map((p) => `${p.seat}号`)
         .join("、");
       return `[系统] 游戏开始（${event.presetId}），玩家座位：${list}。`;
     }
@@ -236,7 +236,7 @@ export function buildCurrentTurnPrompt(view: PlayerView): string {
 
   const aliveSeats = view.seats
     .filter((s) => s.alive)
-    .map((s) => `${s.seat}号(${s.name})`)
+    .map((s) => `${s.seat}号`)
     .join("、");
   const deadSeats = view.seats
     .filter((s) => !s.alive)
