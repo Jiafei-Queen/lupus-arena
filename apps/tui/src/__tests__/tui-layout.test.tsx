@@ -621,4 +621,35 @@ describe("@lupus/tui layout math, tabs, alignment, and drag handles", () => {
       await setup.dispose();
     }
   });
+
+  test("EventFeed displays prominent running indicator in header and bottom stream when active", async () => {
+    const setup = await testRender(
+      <ThemeProvider themeId="lupus" onChangeTheme={() => {}}>
+        <box width="100%" height="100%">
+          <EventFeed
+            events={SAMPLE_EVENTS}
+            seats={SAMPLE_SEATS}
+            runningActivity={{
+              spinner: "⠙",
+              badge: "2号思考中",
+              detail: "等待 2号（狼人） 进行「白天发言」...",
+              elapsed: "7s",
+            }}
+            focused={false}
+          />
+        </box>
+      </ThemeProvider>,
+      { width: 100, height: 18 },
+    );
+    try {
+      await setup.renderOnce();
+      const frame = setup.captureCharFrame();
+      expect(frame).toContain("⠙ 2号思考中 7s");
+      expect(frame).toContain("⠙ 运行中");
+      expect(frame).toContain("等待 2号（狼人） 进行「白天发言」...");
+      expect(frame).toContain("(7s)");
+    } finally {
+      await setup.dispose();
+    }
+  });
 });

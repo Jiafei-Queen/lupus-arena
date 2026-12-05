@@ -28,6 +28,7 @@ interface InspectorPanelProps {
   playerSelf?: PlayerSelfInfo;
   events: GameEvent[];
   liveThought?: string;
+  spinnerFrame?: string;
   scrollLines?: number;
   focused: boolean;
   onFocus?: () => void;
@@ -40,6 +41,7 @@ export function InspectorPanel({
   playerSelf,
   events,
   liveThought,
+  spinnerFrame,
   scrollLines = DEFAULT_SCROLL_LINES,
   focused,
   onFocus,
@@ -362,8 +364,10 @@ export function InspectorPanel({
             borderColor={theme.accent.slateBlue}
             customBorderChars={BLOCK_RAIL_CHARS}
           >
-            <text fg={theme.accent.slateBlue}>
-              <strong>{`思考中 ${GLYPH.thinking}`}</strong>
+            <text>
+              <span bg={theme.accent.slateBlue} fg={theme.ink.inverse}>
+                <strong>{` ${spinnerFrame ?? GLYPH.thinking} 思考中 `}</strong>
+              </span>
             </text>
             <text fg={theme.ink.secondary}>{liveThought}</text>
           </box>

@@ -3,6 +3,7 @@ import { PRESETS } from "@lupus/core";
 import {
   isSpeechAction,
   type GodView,
+  type PendingStep,
   type PlayerView,
   type SeatId,
 } from "@lupus/protocol";
@@ -39,7 +40,10 @@ import {
   appendConnectionWarning,
   CAMP_LABELS,
   clearConnectionWarningsForSeat,
+  formatElapsedSeconds,
+  formatRunningActivity,
   PHASE_LABELS,
+  SPINNER_FRAMES,
   type ConnectionWarningLogItem,
 } from "../format.ts";
 import {
@@ -134,7 +138,9 @@ export function GameScreen({
 
   const [godView, setGodView] = useState<GodView | null>(null);
   const [playerView, setPlayerView] = useState<PlayerView | null>(null);
-  const [awaitingSeats, setAwaitingSeats] = useState<Set<SeatId>>(new Set());
+  const [pendingStep, setPendingStep] = useState<PendingStep | null>(null);
+  const [stepStartedAt, setStepStartedAt] = useState<number>(() => Date.now());
+  const [spinnerTick, setSpinnerTick] = useState(0);
   const [liveThoughts, setLiveThoughts] = useState<Record<number, string>>({});
   const [humanPrompt, setHumanPrompt] = useState<HumanPromptRequest | null>(null);
   const [selectedSeat, setSelectedSeat] = useState<SeatId>(
@@ -157,7 +163,9 @@ export function GameScreen({
     setConnectionWarnings([]);
     setStoppedState(null);
     setPaused(false);
-    setAwaitingSeats(new Set());
+    setPendingStep(null);
+    setStepStartedAt(Date.now());
+    setSpinnerTick(0);
     setLiveThoughts({});
     setHumanPrompt(null);
 
@@ -244,7 +252,7 @@ export function GameScreen({
     const handleStopped = (reason: string, isConnectionStop: boolean) => {
       setStoppedState({ reason, isConnectionStop });
       setConnectionWarnings([]);
-      setAwaitingSeats(new Set());
+      setPendingStep(null);
       setHumanPrompt(null);
       setLiveThoughts({});
       setPaused(false);
@@ -257,7 +265,8 @@ export function GameScreen({
       switch (rtEvent.type) {
         case "awaiting_action": {
           const seats = new Set(rtEvent.pending.actions.map((a) => a.seat));
-          setAwaitingSeats(seats);
+          setPendingStep(rtEvent.pending);
+          setStepStartedAt(Date.now());
           setHumanPrompt((cur) => (cur && !seats.has(cur.seat) ? null : cur));
           setLiveThoughts((prev) => {
             const next = { ...prev };
@@ -314,7 +323,8 @@ export function GameScreen({
           break;
         }
         case "state_updated": {
-          setAwaitingSeats(new Set());
+          setPendingStep(null);
+          setStepStartedAt(Date.now());
           syncViews();
           break;
         }
@@ -362,7 +372,16 @@ export function GameScreen({
 
   const isGameOver = godView?.phase === "GameOver";
   const isStopped = stoppedState !== null;
+  const isActivelyRunning = !isStopped && !isGameOver && !paused && !humanPrompt;
   const hasConnectionWarning = !isStopped && connectionWarnings.length > 0;
+
+  useEffect(() => {
+    if (!isActivelyRunning) return;
+    const timer = setInterval(() => {
+      setSpinnerTick((t) => t + 1);
+    }, 120);
+    return () => clearInterval(timer);
+  }, [isActivelyRunning]);
   const warningSeats = useMemo(
     () => new Set(connectionWarnings.map((w) => w.seat)),
     [connectionWarnings],
@@ -428,6 +447,7 @@ export function GameScreen({
       if (runner.isPaused) {
         runner.resume();
         setPaused(false);
+        setStepStartedAt(Date.now());
       } else {
         runner.pause();
         setPaused(true);
@@ -470,18 +490,45 @@ export function GameScreen({
   const theme = usePhaseTheme(phaseTone);
   const isNightPhase = phaseTone === "night";
 
+  const spinnerFrame = SPINNER_FRAMES[spinnerTick % SPINNER_FRAMES.length]!;
+  const elapsedText = formatElapsedSeconds(Date.now() - stepStartedAt);
+  const activitySummary = useMemo(
+    () =>
+      formatRunningActivity({
+        pendingStep,
+        displayPhase,
+        useGodPerspective,
+        seats: displaySeats,
+      }),
+    [pendingStep, displayPhase, useGodPerspective, displaySeats],
+  );
+  const visibleAwaitingSeats = useMemo(() => {
+    const next = new Set<SeatId>(activitySummary.visibleSeats);
+    if (humanPrompt) next.add(humanPrompt.seat);
+    return next;
+  }, [activitySummary.visibleSeats, humanPrompt]);
+  const runningActivity = isActivelyRunning
+    ? {
+        spinner: spinnerFrame,
+        badge: activitySummary.badge,
+        detail: activitySummary.detail,
+        elapsed: elapsedText,
+        isRetrying: hasConnectionWarning,
+      }
+    : null;
+
   const winnerIsWolves = godView?.winner === "werewolves";
   const statusText = isStopped
     ? `${GLYPH.warn} 已停止`
     : isGameOver
       ? `${GLYPH.diamond} ${godView?.winner ? CAMP_LABELS[godView.winner] : "结束"}胜`
       : hasConnectionWarning
-        ? `${GLYPH.warn} 连接异常`
+        ? `${spinnerFrame} 连接重试中 · ${elapsedText}`
         : paused
           ? `${GLYPH.pause} 已暂停`
           : humanPrompt
             ? `${GLYPH.target} 等待操作`
-            : `${GLYPH.alive} 进行中`;
+            : `${spinnerFrame} 运行中 · ${elapsedText}`;
 
   const statusColor = isStopped
     ? theme.accent.crimson
@@ -490,12 +537,12 @@ export function GameScreen({
         ? theme.accent.crimson
         : theme.accent.sage
       : hasConnectionWarning
-        ? theme.accent.amber
+        ? theme.ink.inverse
         : paused
           ? theme.accent.gold
           : humanPrompt
             ? theme.accent.amber
-            : theme.accent.sage;
+            : theme.ink.inverse;
 
   const statusBg = isStopped
     ? theme.accentTint.crimson
@@ -504,12 +551,12 @@ export function GameScreen({
         ? theme.accentTint.crimson
         : theme.accentTint.sage
       : hasConnectionWarning
-        ? theme.accentTint.amber
+        ? theme.accent.amber
         : paused
           ? theme.accentTint.gold
           : humanPrompt
             ? theme.accentTint.amber
-            : theme.accentTint.sage;
+            : theme.accent.sage;
 
   const visibleConnectionWarnings = connectionWarnings.slice(-5);
   const hiddenWarningCount = Math.max(
@@ -568,8 +615,9 @@ export function GameScreen({
       <SeatList
         seats={displaySeats}
         selectedSeat={selectedSeat}
-        awaitingSeats={awaitingSeats}
+        awaitingSeats={visibleAwaitingSeats}
         warningSeats={warningSeats}
+        spinnerFrame={isActivelyRunning ? spinnerFrame : undefined}
         humanSeat={config.mode === "human" ? config.humanSeat : undefined}
         humanRole={playerView?.self.role}
         wolfTeammates={playerView?.self.wolfTeammates}
@@ -610,6 +658,7 @@ export function GameScreen({
         playerSelf={playerView?.self}
         events={displayEvents}
         liveThought={useGodPerspective ? liveThoughts[selectedSeat] : undefined}
+        spinnerFrame={isActivelyRunning ? spinnerFrame : undefined}
         scrollLines={scrollLines}
         focused={focusPane === "inspector"}
         onFocus={() => setFocusPane("inspector")}
@@ -656,6 +705,7 @@ export function GameScreen({
         humanRole={playerView?.self.role}
         wolfTeammates={playerView?.self.wolfTeammates}
         liveThoughts={useGodPerspective ? liveThoughts : undefined}
+        runningActivity={runningActivity}
         showThoughts={showThoughts}
         showDetails={showDetails}
         messageWidth={messageWidth}

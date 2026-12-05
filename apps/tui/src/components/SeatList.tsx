@@ -8,6 +8,7 @@ interface SeatListProps {
   selectedSeat: SeatId;
   awaitingSeats: Set<SeatId>;
   warningSeats?: Set<SeatId>;
+  spinnerFrame?: string;
   humanSeat?: SeatId;
   humanRole?: GodSeatInfo["role"];
   wolfTeammates?: SeatId[];
@@ -27,6 +28,7 @@ export function SeatList({
   selectedSeat,
   awaitingSeats,
   warningSeats,
+  spinnerFrame,
   humanSeat,
   humanRole,
   wolfTeammates,
@@ -163,8 +165,12 @@ export function SeatList({
                 ) : isActing ? (
                   <>
                     <span>{" "}</span>
-                    <span bg={theme.accentTint.slateBlue} fg={theme.accent.slateBlue}>
-                      {` ${GLYPH.thinking} `}
+                    <span bg={theme.accent.slateBlue} fg={theme.ink.inverse}>
+                      <strong>
+                        {sidebarWidth >= 28
+                          ? ` ${spinnerFrame ?? GLYPH.thinking} 思考中 `
+                          : ` ${spinnerFrame ?? GLYPH.thinking} `}
+                      </strong>
                     </span>
                   </>
                 ) : null}

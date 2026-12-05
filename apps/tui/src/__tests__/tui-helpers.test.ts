@@ -29,7 +29,9 @@ import {
   appendConnectionWarning,
   clearConnectionWarningsForSeat,
   extractSeatThoughts,
+  formatElapsedSeconds,
   formatEvent,
+  formatRunningActivity,
 } from "../format.ts";
 import {
   buildSystemTheme,
@@ -510,5 +512,86 @@ describe("@lupus/tui helpers & demo bot", () => {
     });
     expect(exhaustedAudit?.category).toBe("error");
     expect(exhaustedAudit?.tag).toBe("错误");
+  });
+
+  test("formats elapsed seconds and perspective-safe running activity summaries", () => {
+    expect(formatElapsedSeconds(-500)).toBe("0s");
+    expect(formatElapsedSeconds(0)).toBe("0s");
+    expect(formatElapsedSeconds(4900)).toBe("4s");
+    expect(formatElapsedSeconds(65_000)).toBe("1m05s");
+
+    const godSeats = [
+      { seat: 1, name: "Bot-1", kind: "ai" as const, alive: true, role: "seer" as const, camp: "villagers" as const },
+      { seat: 2, name: "Bot-2", kind: "ai" as const, alive: true, role: "werewolf" as const, camp: "werewolves" as const },
+    ];
+
+    // God perspective reveals acting seat, role, and night tool
+    const godNight = formatRunningActivity({
+      pendingStep: {
+        mode: "sequential",
+        phase: "Night_Seer",
+        day: 1,
+        actions: [{ seat: 1, tool: "seer_check", promptHint: "" }],
+      },
+      displayPhase: "Night_Seer",
+      useGodPerspective: true,
+      seats: godSeats,
+    });
+    expect(godNight.badge).toBe("1号思考中");
+    expect(godNight.detail).toContain("1号（预言家）");
+    expect(godNight.detail).toContain("预言家查验");
+    expect(godNight.visibleSeats).toEqual([1]);
+
+    // God perspective concurrent votes
+    const godVote = formatRunningActivity({
+      pendingStep: {
+        mode: "concurrent",
+        phase: "Day_Vote",
+        day: 1,
+        actions: [
+          { seat: 1, tool: "cast_vote", promptHint: "" },
+          { seat: 2, tool: "cast_vote", promptHint: "" },
+        ],
+      },
+      displayPhase: "Day_Vote",
+      useGodPerspective: true,
+      seats: godSeats,
+    });
+    expect(godVote.badge).toBe("投票放逐中(2)");
+    expect(godVote.detail).toContain("1号、2号");
+    expect(godVote.visibleSeats).toEqual([1, 2]);
+
+    // Player perspective during Night must NOT leak acting seat or night role
+    const playerNight = formatRunningActivity({
+      pendingStep: {
+        mode: "sequential",
+        phase: "Night_Seer",
+        day: 1,
+        actions: [{ seat: 1, tool: "seer_check", promptHint: "" }],
+      },
+      displayPhase: "Night",
+      useGodPerspective: false,
+      seats: godSeats.map(({ seat, name, kind, alive }) => ({ seat, name, kind, alive })),
+    });
+    expect(playerNight.badge).toBe("夜晚行动中");
+    expect(playerNight.detail).not.toContain("1号");
+    expect(playerNight.detail).not.toContain("预言家");
+    expect(playerNight.visibleSeats).toEqual([]);
+
+    // Player perspective during Day_Discuss safely names the speaking seat
+    const playerDay = formatRunningActivity({
+      pendingStep: {
+        mode: "sequential",
+        phase: "Day_Discuss",
+        day: 1,
+        actions: [{ seat: 2, tool: "day_speak", promptHint: "" }],
+      },
+      displayPhase: "Day_Discuss",
+      useGodPerspective: false,
+      seats: godSeats.map(({ seat, name, kind, alive }) => ({ seat, name, kind, alive })),
+    });
+    expect(playerDay.badge).toBe("2号思考中");
+    expect(playerDay.detail).toContain("2号");
+    expect(playerDay.visibleSeats).toEqual([2]);
   });
 });

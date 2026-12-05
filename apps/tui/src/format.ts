@@ -2,8 +2,11 @@ import type {
   Camp,
   DeathCause,
   GameEvent,
+  GodSeatInfo,
+  PendingStep,
   Phase,
   PublicPhase,
+  PublicSeatInfo,
   Role,
   SeatId,
   ToolName,
@@ -483,4 +486,126 @@ export function clearConnectionWarningsForSeat(
 ): ConnectionWarningLogItem[] {
   if (!prev.some((w) => w.seat === seat)) return prev;
   return prev.filter((w) => w.seat !== seat);
+}
+
+export const SPINNER_FRAMES = [
+  "⠋",
+  "⠙",
+  "⠹",
+  "⠸",
+  "⠼",
+  "⠴",
+  "⠦",
+  "⠧",
+  "⠇",
+  "⠏",
+] as const;
+
+export function formatElapsedSeconds(elapsedMs: number): string {
+  const totalSec = Math.max(0, Math.floor(elapsedMs / 1000));
+  if (totalSec < 60) return `${totalSec}s`;
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}m${String(secs).padStart(2, "0")}s`;
+}
+
+export interface RunningActivitySummary {
+  /** Short badge label for compact headers (e.g. "3号思考中", "夜晚行动中"). */
+  badge: string;
+  /** Descriptive status line for the live activity card in EventFeed. */
+  detail: string;
+  /** Seats safe to highlight as active in SeatList under the current perspective. */
+  visibleSeats: SeatId[];
+}
+
+export function formatRunningActivity(options: {
+  pendingStep: PendingStep | null;
+  displayPhase: Phase | PublicPhase;
+  useGodPerspective: boolean;
+  seats: Array<PublicSeatInfo | GodSeatInfo>;
+}): RunningActivitySummary {
+  const { pendingStep, displayPhase, useGodPerspective, seats } = options;
+
+  if (!useGodPerspective) {
+    if (displayPhase === "Night") {
+      return {
+        badge: "夜晚行动中",
+        detail: "夜晚行动进行中，等待各方完成决策...",
+        visibleSeats: [],
+      };
+    }
+    if (displayPhase === "Dawn_Hunter" || displayPhase === "Day_Hunter") {
+      return {
+        badge: "猎人行动中",
+        detail: "等待猎人决定是否开枪...",
+        visibleSeats: [],
+      };
+    }
+    if (displayPhase === "Day_Vote" || displayPhase === "Day_PK_Vote") {
+      return {
+        badge: "投票进行中",
+        detail: "投票进行中，等待其他玩家完成投票...",
+        visibleSeats: [],
+      };
+    }
+    if (
+      pendingStep &&
+      pendingStep.actions.length === 1 &&
+      (pendingStep.actions[0]!.tool === "day_speak" ||
+        pendingStep.actions[0]!.tool === "last_words")
+    ) {
+      const action = pendingStep.actions[0]!;
+      const actionLabel =
+        action.tool === "last_words"
+          ? "发表遗言"
+          : displayPhase === "Day_PK_Discuss"
+            ? "PK 发言"
+            : "白天发言";
+      return {
+        badge: `${action.seat}号思考中`,
+        detail: `等待 ${action.seat}号 进行「${actionLabel}」...`,
+        visibleSeats: [action.seat],
+      };
+    }
+    return {
+      badge: "推进中",
+      detail: `正在推进「${PHASE_LABELS[displayPhase]}」...`,
+      visibleSeats: [],
+    };
+  }
+
+  // God / Spectator perspective: safe to reveal exact acting seats and tools
+  if (!pendingStep || pendingStep.actions.length === 0) {
+    return {
+      badge: "推进中",
+      detail: `正在推进「${PHASE_LABELS[displayPhase]}」...`,
+      visibleSeats: [],
+    };
+  }
+
+  const actingSeats = pendingStep.actions.map((a) => a.seat);
+  if (pendingStep.actions.length === 1) {
+    const action = pendingStep.actions[0]!;
+    const seatInfo = seats.find((s) => s.seat === action.seat);
+    const roleSuffix =
+      seatInfo && "role" in seatInfo ? `（${ROLE_LABELS[seatInfo.role]}）` : "";
+    const toolLabel = TOOL_LABELS[action.tool];
+    return {
+      badge: `${action.seat}号思考中`,
+      detail: `等待 ${action.seat}号${roleSuffix} 进行「${toolLabel}」...`,
+      visibleSeats: actingSeats,
+    };
+  }
+
+  const primaryTool = pendingStep.actions[0]!.tool;
+  const toolLabel = TOOL_LABELS[primaryTool];
+  const seatSummary =
+    actingSeats.length <= 3
+      ? actingSeats.map((s) => `${s}号`).join("、")
+      : `${actingSeats.length} 位玩家`;
+  return {
+    badge: `${toolLabel}中(${actingSeats.length})`,
+    detail: `等待 ${seatSummary} 进行「${toolLabel}」...`,
+    visibleSeats: actingSeats,
+  };
 }

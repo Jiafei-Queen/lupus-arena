@@ -30,6 +30,14 @@ import {
   PaneHeader,
 } from "./ui.tsx";
 
+export interface RunningActivityDisplay {
+  spinner: string;
+  badge: string;
+  detail: string;
+  elapsed: string;
+  isRetrying?: boolean;
+}
+
 interface EventFeedProps {
   events: GameEvent[];
   seats?: Array<PublicSeatInfo | GodSeatInfo>;
@@ -37,6 +45,7 @@ interface EventFeedProps {
   humanRole?: GodSeatInfo["role"];
   wolfTeammates?: SeatId[];
   liveThoughts?: Record<number, string>;
+  runningActivity?: RunningActivityDisplay | null;
   showThoughts?: boolean;
   showDetails?: boolean;
   messageWidth?: number;
@@ -100,6 +109,7 @@ export function EventFeed({
   humanRole,
   wolfTeammates,
   liveThoughts,
+  runningActivity,
   showThoughts = true,
   showDetails = false,
   messageWidth = DEFAULT_MESSAGE_WIDTH,
@@ -368,6 +378,23 @@ export function EventFeed({
         focused={focused}
         right={
           <text>
+            {runningActivity ? (
+              <>
+                <span
+                  bg={
+                    runningActivity.isRetrying
+                      ? theme.accent.amber
+                      : theme.accent.slateBlue
+                  }
+                  fg={theme.ink.inverse}
+                >
+                  <strong>
+                    {` ${runningActivity.spinner} ${runningActivity.badge} ${runningActivity.elapsed} `}
+                  </strong>
+                </span>
+                <span>{" "}</span>
+              </>
+            ) : null}
             {hasAnyThought || liveThoughts ? (
               <>
                 <span
@@ -418,7 +445,9 @@ export function EventFeed({
           },
         }}
       >
-        {visibleItems.length === 0 && activeLiveEntries.length === 0 ? (
+        {visibleItems.length === 0 &&
+        activeLiveEntries.length === 0 &&
+        !runningActivity ? (
           <box width="100%" flexDirection="column" alignItems={streamAlignItems}>
             <box width="100%" maxWidth={readableMaxWidth} flexDirection="column">
               <text fg={theme.ink.muted}>等待对局开始...</text>
@@ -435,20 +464,69 @@ export function EventFeed({
                   maxWidth={thoughtMaxWidth}
                   marginLeft={2}
                   marginBottom={1}
-                  paddingLeft={2}
+                  paddingLeft={1}
                   paddingRight={2}
+                  border={["left"]}
+                  borderColor={theme.accent.slateBlue}
+                  customBorderChars={THICK_RAIL_CHARS}
                   backgroundColor={theme.bg.nightTint}
                 >
                   <text>
-                    <span bg={theme.accentTint.slateBlue} fg={theme.accent.slateBlue}>
-                      <strong>{` ${GLYPH.thinking} ${entry.seat}号 思考中 `}</strong>
+                    <span bg={theme.accent.slateBlue} fg={theme.ink.inverse}>
+                      <strong>
+                        {` ${runningActivity?.spinner ?? GLYPH.thinking} ${entry.seat}号 思考中 `}
+                      </strong>
                     </span>
+                    {runningActivity?.elapsed ? (
+                      <span fg={theme.ink.muted}>{`  ${runningActivity.elapsed}`}</span>
+                    ) : null}
                   </text>
                   <text fg={theme.ink.secondary}>
                     <em>{entry.text}</em>
                   </text>
                 </box>
               ))}
+              {runningActivity && activeLiveEntries.length === 0 ? (
+                <box
+                  flexDirection="row"
+                  maxWidth={readableMaxWidth}
+                  marginTop={visibleItems.length > 0 ? 1 : 0}
+                  marginBottom={1}
+                  paddingLeft={1}
+                  paddingRight={2}
+                  backgroundColor={
+                    runningActivity.isRetrying
+                      ? theme.accentTint.amber
+                      : theme.bg.nightTint
+                  }
+                  border={["left"]}
+                  borderColor={
+                    runningActivity.isRetrying
+                      ? theme.accent.amber
+                      : theme.accent.slateBlue
+                  }
+                  customBorderChars={THICK_RAIL_CHARS}
+                >
+                  <text>
+                    <span
+                      bg={
+                        runningActivity.isRetrying
+                          ? theme.accent.amber
+                          : theme.accent.slateBlue
+                      }
+                      fg={theme.ink.inverse}
+                    >
+                      <strong>
+                        {` ${runningActivity.spinner} ${
+                          runningActivity.isRetrying ? "重试中" : "运行中"
+                        } `}
+                      </strong>
+                    </span>
+                    <span fg={theme.ink.primary}>{`  ${runningActivity.detail}`}</span>
+                    <span fg={theme.ink.muted}>{`  (${runningActivity.elapsed})`}</span>
+                  </text>
+                </box>
+              ) : null}
             </box>
           </box>
         )}
