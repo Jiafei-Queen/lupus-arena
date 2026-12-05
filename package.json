@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "tui": "bun run apps/tui/src/index.tsx",
+    "build": "bun build --compile --minify apps/tui/src/index.tsx --outfile dist/lupus",
     "typecheck": "bun --filter '*' typecheck",
     "test": "bun test"
   },

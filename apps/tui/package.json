@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "bun run src/index.tsx",
+    "build": "bun build --compile --minify src/index.tsx --outfile ../../dist/lupus",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

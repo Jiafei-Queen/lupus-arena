@@ -42,6 +42,10 @@ bun run typecheck
 
 # 启动 TUI 模板预览
 bun run tui
+
+# 构建当前平台的独立二进制（输出至 dist/lupus）
+bun run build
+./dist/lupus
 ```
 
 ## 文档导航
