@@ -84,6 +84,7 @@ describe("@lupus/ai adapter", () => {
     const sys1 = buildSystemPrompt(view);
     const sys2 = buildSystemPrompt({ ...view, day: 3, phase: "Day_Discuss" });
     expect(sys1).toBe(sys2);
+    expect(sys1).toContain("只有 1 次");
 
     const history = buildHistoryMessages(view);
     expect(history.length).toBe(1);

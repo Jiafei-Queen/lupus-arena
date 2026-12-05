@@ -115,6 +115,15 @@ export function getPendingStep(state: GodState): PendingStep | null {
     case "Night_WolfChat": {
       const nextSeat = state.night.wolfChatQueue[0];
       if (nextSeat === undefined) return null;
+      const remainingAfter = state.night.wolfChatQueue.slice(1);
+      const roundInfo =
+        state.preset.maxWolfChatRounds === 1
+          ? "本夜仅 1 轮，每人只有这一次发言机会，全员说完直接落刀"
+          : `第 ${state.night.wolfChatRound}/${state.preset.maxWolfChatRounds} 轮`;
+      const orderInfo =
+        remainingAfter.length > 0
+          ? `你之后还有 ${remainingAfter.map((s) => `${s}号`).join("、")} 发言`
+          : "你是本轮最后一位发言的狼人，说完即进入落刀";
       return {
         mode: "sequential",
         phase: state.phase,
@@ -125,7 +134,7 @@ export function getPendingStep(state: GodState): PendingStep | null {
             tool: "wolf_chat",
             turnMessageCount: state.turnMessageCount,
             maxTurnMessages: MAX_TURN_MESSAGES,
-            promptHint: `第 ${state.day} 夜狼人密聊（第 ${state.night.wolfChatRound} 轮）：与队友商讨今晚刀口与白天战术。`,
+            promptHint: `第 ${state.day} 夜狼人密聊（${roundInfo}；${orderInfo}）：与队友商讨今晚刀口与白天战术，请把想法一次说完。`,
           },
         ],
       };
@@ -245,6 +254,11 @@ export function getPendingStep(state: GodState): PendingStep | null {
       const nextSeat = state.dayState.speakQueue[0];
       if (nextSeat === undefined) return null;
       const isPK = state.phase === "Day_PK_Discuss";
+      const remainingAfter = state.dayState.speakQueue.slice(1);
+      const orderInfo =
+        remainingAfter.length > 0
+          ? `你之后还有 ${remainingAfter.map((s) => `${s}号`).join("、")} 依次发言`
+          : "你是本轮最后一位发言者，说完即直接进入投票";
       return {
         mode: "sequential",
         phase: state.phase,
@@ -256,8 +270,8 @@ export function getPendingStep(state: GodState): PendingStep | null {
             turnMessageCount: state.turnMessageCount,
             maxTurnMessages: MAX_TURN_MESSAGES,
             promptHint: isPK
-              ? `第 ${state.day} 天 PK 发言：你是平票候选人之一，请进行拉票或自证发言。`
-              : `第 ${state.day} 天公开发言：请结合局势发表你的分析与观点。`,
+              ? `第 ${state.day} 天 PK 发言（PK 仅此一轮发言，说完直接再次投票；${orderInfo}）：你是平票候选人之一，请抓紧这次机会拉票或自证。`
+              : `第 ${state.day} 天公开发言（今天每人只有这一次发言机会，全员说完直接进入放逐投票；${orderInfo}）：请把关键信息、判断和投票意向一次说完。`,
           },
         ],
       };

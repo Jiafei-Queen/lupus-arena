@@ -39,7 +39,7 @@ export function buildToolSet(
     case "wolf_chat":
       return {
         wolf_chat: tool({
-          description: "狼人夜间密聊发言，仅存活狼人队友可见。",
+          description: "狼人夜间密聊发言（仅存活狼人队友可见，每夜通常每人仅此一次发言机会，说完即落刀）。",
           parameters: z.object({
             thought: thoughtSchema,
             messages: z
@@ -138,7 +138,7 @@ export function buildToolSet(
     case "day_speak":
       return {
         day_speak: tool({
-          description: "白天公开发言，所有玩家可见。系统会把 messages 里的每条短句按聊天室节奏依次发出。",
+          description: "白天公开发言（今天每人仅此一次发言机会，全员说完直接投票），所有玩家可见。系统会把 messages 里的每条短句按聊天室节奏依次发出。",
           parameters: z.object({
             thought: thoughtSchema,
             messages: z

@@ -125,21 +125,14 @@ describe("@lupus/core FSM & Rules", () => {
       });
     }
 
-    // Day 1 vote: everyone votes out seat 1 (last wolf)
+    // Day 1 vote: everyone votes out seat 1 (last wolf) -> GameOver immediately without Day_LastWords
     expect(res.state.phase).toBe("Day_Vote");
     res = step(res.state, { seat: 1, action: { tool: "cast_vote", target: 3 } });
     res = step(res.state, { seat: 3, action: { tool: "cast_vote", target: 1 } });
     res = step(res.state, { seat: 4, action: { tool: "cast_vote", target: 1 } });
     res = step(res.state, { seat: 6, action: { tool: "cast_vote", target: 1 } });
 
-    // Exile last words for seat 1
-    expect(res.state.phase).toBe("Day_LastWords");
-    res = step(res.state, {
-      seat: 1,
-      action: { tool: "last_words", message: "GG" },
-    });
-
-    // All wolves dead -> villagers win
+    // All wolves dead -> villagers win immediately (no last words)
     expect(res.state.phase).toBe("GameOver");
     expect(res.state.winner).toBe("villagers");
     expect(res.pending).toBeNull();
@@ -596,5 +589,50 @@ describe("@lupus/core FSM & Rules", () => {
     const speeches = res.events.filter((e) => e.type === "day_speech");
     expect(speeches.length).toBe(2);
     expect(res.pending?.actions[0]?.seat).toBe(3);
+  });
+
+  it("skips Night_WolfChat when only one wolf remains alive", () => {
+    const fixedRoles: Role[] = [
+      "werewolf",
+      "werewolf",
+      "seer",
+      "witch",
+      "villager",
+      "villager",
+    ];
+    let res = createGame({
+      presetId: "6p-standard",
+      players: makePlayers(6),
+      fixedRoles,
+      seed: 55,
+    });
+
+    // Night 1: 2 wolves alive -> Night_WolfChat
+    expect(res.state.phase).toBe("Night_WolfChat");
+    res = step(res.state, { seat: 1, action: { tool: "wolf_chat", message: "刀5" } });
+    res = step(res.state, { seat: 2, action: { tool: "wolf_chat", message: "好" } });
+    res = step(res.state, { seat: 1, action: { tool: "wolf_kill", target: 5 } });
+    res = step(res.state, { seat: 2, action: { tool: "wolf_kill", target: 5 } });
+    res = step(res.state, { seat: 3, action: { tool: "seer_check", target: 1 } });
+    // Witch saves 5 so all 6 are alive on Day 1
+    res = step(res.state, { seat: 4, action: { tool: "witch_act", decision: "save" } });
+
+    for (const seat of [1, 2, 3, 4, 5, 6]) {
+      res = step(res.state, { seat, action: { tool: "day_speak", message: "过" } });
+    }
+    // Exile wolf seat 1 (seat 2 wolf is still alive -> game continues)
+    for (const seat of [1, 2, 3, 4, 5, 6]) {
+      res = step(res.state, {
+        seat,
+        action: { tool: "cast_vote", target: seat === 1 ? 3 : 1 },
+      });
+    }
+    expect(res.state.phase).toBe("Day_LastWords");
+    res = step(res.state, { seat: 1, action: { tool: "last_words", message: "遗言" } });
+
+    // Night 2: only wolf seat 2 remains -> skips Night_WolfChat directly to Night_WolfKill
+    expect(res.state.day).toBe(2);
+    expect(res.state.phase).toBe("Night_WolfKill");
+    expect(res.pending?.actions.map((a) => a.seat)).toEqual([2]);
   });
 });

@@ -50,12 +50,14 @@ stateDiagram-v2
     }
 
     Day_Resolve --> Night_WolfChat: 平安日(无人出局)
-    Day_Resolve --> Day_LastWords: 有人被放逐
+    Day_Resolve --> CheckWin_Day: 有人被放逐
+    CheckWin_Day --> GameOver: 满足胜负条件(无遗言)
+    CheckWin_Day --> Day_LastWords: 游戏继续
     Day_LastWords --> Day_Hunter: 放逐者是猎人
-    Day_Hunter --> CheckWin_Day: 猎人开枪结算
-    Day_LastWords --> CheckWin_Day: 放逐者非猎人
-    CheckWin_Day --> GameOver: 满足胜负条件
-    CheckWin_Day --> Night_WolfChat: 进入下一夜
+    Day_Hunter --> CheckWin_DayAfterHunter: 猎人开枪结算
+    CheckWin_DayAfterHunter --> GameOver: 满足胜负条件
+    CheckWin_DayAfterHunter --> Night_WolfChat: 进入下一夜
+    Day_LastWords --> Night_WolfChat: 放逐者非猎人，进入下一夜
     GameOver --> [*]
 ```
 
@@ -65,7 +67,7 @@ stateDiagram-v2
 
 | 阶段 | 调度方式 | 说明 |
 | :--- | :--- | :--- |
-| `Night_WolfChat` | 串行 | 存活狼人按座位顺序密聊 1 轮，后发言狼人可见前队友发言 |
+| `Night_WolfChat` | 串行 | 存活狼人 ≥ 2 时按座位顺序密聊 1 轮，后发言狼人可见前队友发言；仅剩 1 狼时跳过直接落刀 |
 | `Night_WolfKill` | 并发 | 存活狼人同时提交刀口，多数决；若平票由注入的 RNG 随机决定 |
 | `Night_Seer` | 单人 | 仅存活预言家行动；若已出局则状态机静默跳过 |
 | `Night_Witch` | 单人 | 仅存活女巫行动（获知当夜刀口，若解药未用）；若已出局则静默跳过 |

@@ -162,7 +162,7 @@ function startNight(
 
   const aliveWolves = getAliveWolves(state).map((s) => s.seat);
   const targetPhase: Phase =
-    state.preset.maxWolfChatRounds > 0 && aliveWolves.length > 0
+    state.preset.maxWolfChatRounds > 0 && aliveWolves.length > 1
       ? "Night_WolfChat"
       : "Night_WolfKill";
 
@@ -500,6 +500,12 @@ function resolveDayVotes(
     { type: "player_died", seat: exiledSeat, cause: "day_exile" },
     timestamp,
   );
+
+  const win = checkWinCondition(state);
+  if (win) {
+    finalizeGameOver(state, emitted, win.winner, win.reason, timestamp);
+    return;
+  }
 
   if (seatObj.role === "hunter") {
     state.hunterPending = { seat: exiledSeat, context: "day" };
