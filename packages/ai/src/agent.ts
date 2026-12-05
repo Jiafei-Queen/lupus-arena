@@ -16,7 +16,13 @@ import {
   buildHistoryMessages,
   buildSystemPrompt,
 } from "./context.ts";
-import { resolveLanguageModel, type AgentModelConfig } from "./providers.ts";
+import {
+  buildContextId,
+  buildProviderOptions,
+  resolveLanguageModel,
+  resolveRequestHeaders,
+  type AgentModelConfig,
+} from "./providers.ts";
 import { buildToolSet } from "./tools.ts";
 
 export interface DecideAuditEvent {
@@ -70,6 +76,30 @@ function extractUsage(rawUsage: unknown, providerMetadata?: unknown): TokenUsage
   };
 }
 
+function formatErrorMessage(err: unknown): string {
+  if (!(err instanceof Error)) return String(err);
+  const e = err as Error & {
+    statusCode?: number;
+    url?: string;
+    responseBody?: string;
+    cause?: unknown;
+  };
+  const parts: string[] = [e.message];
+  if (typeof e.statusCode === "number") {
+    parts.push(`HTTP ${e.statusCode}`);
+  }
+  if (typeof e.url === "string") {
+    parts.push(`url=${e.url}`);
+  }
+  if (typeof e.responseBody === "string" && e.responseBody.trim()) {
+    parts.push(`body=${e.responseBody.trim().slice(0, 300)}`);
+  }
+  if (e.cause instanceof Error && e.cause.message !== e.message) {
+    parts.push(`cause=${e.cause.message}`);
+  }
+  return parts.join(" | ");
+}
+
 export async function decideWithAI(
   view: PlayerView,
   options: DecideOptions,
@@ -81,9 +111,18 @@ export async function decideWithAI(
     );
   }
 
+  const ctxId = buildContextId(view.gameId, view.self.seat);
+  const placeholderCtx = {
+    ctxId,
+    gameId: view.gameId,
+    seat: view.self.seat,
+  };
+
   const model =
     options.model ??
-    (options.modelConfig ? resolveLanguageModel(options.modelConfig) : undefined);
+    (options.modelConfig
+      ? resolveLanguageModel(options.modelConfig, placeholderCtx)
+      : undefined);
   if (!model) {
     throw new Error("decideWithAI requires either model or modelConfig");
   }
@@ -111,34 +150,57 @@ export async function decideWithAI(
       let rawUsage: unknown;
       let providerMetadata: unknown;
 
+      const headers = resolveRequestHeaders(
+        options.modelConfig?.headers,
+        placeholderCtx,
+      );
+      const providerOptions = buildProviderOptions(options.modelConfig);
+
       const commonParams = {
         model,
         system,
         messages: workingMessages,
         tools,
         toolChoice: { type: "tool", toolName: pending.tool } as const,
+        // Retry is managed explicitly by decideWithAI so every failure is audited immediately.
+        maxRetries: 0,
         temperature: options.modelConfig?.temperature,
+        topP: options.modelConfig?.topP,
+        topK: options.modelConfig?.topK,
         maxTokens: options.modelConfig?.maxTokens,
+        presencePenalty: options.modelConfig?.presencePenalty,
+        frequencyPenalty: options.modelConfig?.frequencyPenalty,
+        seed: options.modelConfig?.seed,
+        stopSequences: options.modelConfig?.stopSequences,
+        headers,
+        providerOptions: providerOptions as Record<string, Record<string, never>> | undefined,
         abortSignal: options.abortSignal,
       };
 
       if (options.onThoughtDelta) {
         const result = streamText(commonParams);
+        let streamError: unknown = null;
         for await (const part of result.fullStream) {
           // Only stream the concise assistant text output; intentionally ignore
           // raw provider CoT/reasoning tokens (verbose, often English, lossy across gateways).
           if (part.type === "text-delta") {
             text += part.textDelta;
             options.onThoughtDelta(part.textDelta);
+          } else if (part.type === "tool-call") {
+            toolCalls.push({
+              toolName: part.toolName,
+              args: part.args,
+            });
+          } else if (part.type === "finish") {
+            rawUsage = part.usage;
+            providerMetadata = part.experimental_providerMetadata;
+          } else if (part.type === "error") {
+            streamError = part.error;
           }
         }
-        const finalToolCalls = await result.toolCalls;
-        toolCalls = finalToolCalls.map((tc) => ({
-          toolName: tc.toolName,
-          args: tc.args,
-        }));
-        rawUsage = await result.usage;
-        providerMetadata = await result.experimental_providerMetadata;
+        if (streamError !== null) {
+          throw streamError;
+        }
       } else {
         const result = await generateText(commonParams);
         text = result.text;
@@ -151,15 +213,25 @@ export async function decideWithAI(
       }
 
       lastUsage = extractUsage(rawUsage, providerMetadata);
-      const thought = text.trim() || undefined;
 
       const call = toolCalls.find((tc) => tc.toolName === pending.tool) ?? toolCalls[0];
+      let thought = text.trim() || undefined;
+
       if (!call) {
         lastError = `未检测到工具调用，请必须调用 "${pending.tool}" 工具。`;
       } else {
+        const rawArgs =
+          typeof call.args === "object" && call.args !== null
+            ? { ...(call.args as Record<string, unknown>) }
+            : {};
+        if (typeof rawArgs.thought === "string" && rawArgs.thought.trim().length > 0) {
+          thought = rawArgs.thought.trim();
+        }
+        delete rawArgs.thought;
+
         const candidate = {
           tool: call.toolName,
-          ...(typeof call.args === "object" && call.args !== null ? call.args : {}),
+          ...rawArgs,
         };
         const parsed = ActionSchema.safeParse(candidate);
         if (!parsed.success) {
@@ -200,7 +272,7 @@ export async function decideWithAI(
         content: `[系统校验失败] ${lastError} 请修正参数并重新调用 \`${pending.tool}\` 工具。`,
       });
     } catch (err) {
-      lastError = err instanceof Error ? err.message : String(err);
+      lastError = formatErrorMessage(err);
       options.onAudit?.({
         level: "warn",
         code: "AI_CALL_ERROR",

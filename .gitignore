@@ -12,6 +12,7 @@ out/
 # Runtime data & local replays
 data/
 replays/
+logs/
 *.db
 *.db-wal
 *.db-shm

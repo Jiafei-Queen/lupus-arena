@@ -13,8 +13,18 @@ export const SUPPORTED_TOOLS: readonly ToolName[] = [
   "last_words",
 ] as const;
 
+const thoughtSchema = z
+  .string()
+  .min(1)
+  .describe(
+    "【仅自己与上帝可见的内心独白】用 2~4 句简洁中文写下你本回合的真实想法、怀疑对象、伪装策略或行动意图。其他玩家绝对看不到此字段。",
+  );
+
 /**
  * Builds a single-tool ToolSet restricted strictly to the currently legal action.
+ * Every tool includes `thought` as its first parameter so models reliably emit
+ * concise Chinese private reasoning even under forced `toolChoice`, without
+ * ever leaking private thoughts into public `message` fields.
  * All tool names follow lowercase snake_case matching @lupus/protocol.
  */
 export function buildToolSet(
@@ -31,6 +41,7 @@ export function buildToolSet(
         wolf_chat: tool({
           description: "狼人夜间密聊发言，仅存活狼人队友可见。",
           parameters: z.object({
+            thought: thoughtSchema,
             message: z
               .string()
               .min(1)
@@ -44,6 +55,7 @@ export function buildToolSet(
         wolf_kill: tool({
           description: `狼人提交今晚击杀目标座位号。${targetsStr}`,
           parameters: z.object({
+            thought: thoughtSchema,
             target: z
               .number()
               .int()
@@ -58,6 +70,7 @@ export function buildToolSet(
         seer_check: tool({
           description: `预言家查验一名存活玩家的阵营（好人/狼人）。${targetsStr}`,
           parameters: z.object({
+            thought: thoughtSchema,
             target: z
               .number()
               .int()
@@ -88,6 +101,7 @@ export function buildToolSet(
         witch_act: tool({
           description: `女巫夜间行动（同夜不可双药）。${details.join("；")}。`,
           parameters: z.object({
+            thought: thoughtSchema,
             decision: z
               .enum(["save", "poison", "pass"])
               .describe('行动决策："save" 使用解药、"poison" 使用毒药、"pass" 跳过。'),
@@ -107,6 +121,7 @@ export function buildToolSet(
         hunter_shoot: tool({
           description: `猎人出局开枪，带走一名存活玩家或传 null 放弃开枪。${targetsStr}`,
           parameters: z.object({
+            thought: thoughtSchema,
             target: z
               .number()
               .int()
@@ -122,10 +137,13 @@ export function buildToolSet(
         day_speak: tool({
           description: "白天公开发言，所有玩家可见。",
           parameters: z.object({
+            thought: thoughtSchema,
             message: z
               .string()
               .min(1)
-              .describe("你的公开发言内容，包含逻辑分析、站边、怀疑对象或表水。"),
+              .describe(
+                "【所有玩家可见的公开发言】你要在公屏说出的话（逻辑分析、站边、表水等）。严禁在此字段写内心独白、严禁暴露狼人身份或狼队计划！",
+              ),
           }),
         }),
       };
@@ -135,6 +153,7 @@ export function buildToolSet(
         cast_vote: tool({
           description: `白天放逐投票，传目标座位号或 null 弃票。${targetsStr}`,
           parameters: z.object({
+            thought: thoughtSchema,
             target: z
               .number()
               .int()
@@ -150,10 +169,13 @@ export function buildToolSet(
         last_words: tool({
           description: "出局后发表遗言，所有玩家可见。",
           parameters: z.object({
+            thought: thoughtSchema,
             message: z
               .string()
               .min(1)
-              .describe("你的遗言内容，可交代身份、验人/用药信息或推理线索。"),
+              .describe(
+                "【所有玩家可见的公开遗言】可交代身份、验人/用药信息或推理线索。严禁在此字段写内心独白！",
+              ),
           }),
         }),
       };
