@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { GameEvent, GodSeatInfo } from "@lupus/protocol";
+import type { GameEvent, GodSeatInfo, PublicSeatInfo } from "@lupus/protocol";
 import { testRender } from "@opentui/react/test-utils";
 import { act, useState } from "react";
-import { EventFeed } from "../components/EventFeed.tsx";
+import { EventFeed, resolveSeatRoleBadge } from "../components/EventFeed.tsx";
 import { GameScreen } from "../components/GameScreen.tsx";
 import { Lobby } from "../components/Lobby.tsx";
 import {
@@ -22,6 +22,7 @@ import {
 } from "../config.ts";
 import {
   PhaseThemeProvider,
+  THEMES,
   ThemeProvider,
   useTheme,
   type DayNightThemeMode,
@@ -472,6 +473,150 @@ describe("@lupus/tui layout math, tabs, alignment, and drag handles", () => {
       const offNightSnap = observed[observed.length - 1]!;
       expect(offDaySnap.panel).toBe(offNightSnap.panel);
       expect(offDaySnap.canvas).toBe(offNightSnap.canvas);
+    } finally {
+      await setup.dispose();
+    }
+  });
+
+  test("EventFeed colors player-mode day speeches by role for good players and red for werewolf self & teammates", async () => {
+    const theme = THEMES.lupus;
+    const publicSeats: PublicSeatInfo[] = [
+      { seat: 1, name: "玩家", kind: "human", alive: true },
+      { seat: 2, name: "Demo-2", kind: "ai", alive: true },
+      { seat: 3, name: "Demo-3", kind: "ai", alive: true },
+    ];
+
+    // Good player (seer): own seat gets role color, others remain unknown
+    expect(
+      resolveSeatRoleBadge(1, publicSeats[0], theme, {
+        humanSeat: 1,
+        humanRole: "seer",
+      }),
+    ).toEqual({
+      label: "预言家",
+      color: theme.roles.seer,
+      bg: theme.roleTint.seer,
+    });
+    expect(
+      resolveSeatRoleBadge(2, publicSeats[1], theme, {
+        humanSeat: 1,
+        humanRole: "seer",
+      }),
+    ).toBeNull();
+
+    // Good player (villager): own seat gets villager color
+    expect(
+      resolveSeatRoleBadge(1, publicSeats[0], theme, {
+        humanSeat: 1,
+        humanRole: "villager",
+      }),
+    ).toEqual({
+      label: "村民",
+      color: theme.roles.villager,
+      bg: theme.roleTint.villager,
+    });
+
+    // Werewolf player: self and wolf teammates both get werewolf red (crimson); others stay unknown
+    const wolfSet = new Set([3]);
+    expect(
+      resolveSeatRoleBadge(1, publicSeats[0], theme, {
+        humanSeat: 1,
+        humanRole: "werewolf",
+        wolfTeammates: wolfSet,
+      }),
+    ).toEqual({
+      label: "狼人",
+      color: theme.roles.werewolf,
+      bg: theme.roleTint.werewolf,
+    });
+    expect(
+      resolveSeatRoleBadge(3, publicSeats[2], theme, {
+        humanSeat: 1,
+        humanRole: "werewolf",
+        wolfTeammates: wolfSet,
+      }),
+    ).toEqual({
+      label: "狼队友",
+      color: theme.roles.werewolf,
+      bg: theme.roleTint.werewolf,
+    });
+    expect(
+      resolveSeatRoleBadge(2, publicSeats[1], theme, {
+        humanSeat: 1,
+        humanRole: "werewolf",
+        wolfTeammates: wolfSet,
+      }),
+    ).toBeNull();
+
+    // God perspective still reveals every seat's actual role
+    expect(resolveSeatRoleBadge(2, SAMPLE_SEATS[1], theme)).toEqual({
+      label: "狼人",
+      color: theme.roles.werewolf,
+      bg: theme.roleTint.werewolf,
+    });
+
+    // Rendered EventFeed in player mode (werewolf): shows 狼人 for self, 狼队友 for teammate, none for other
+    const daySpeeches: GameEvent[] = [
+      {
+        seq: 1,
+        day: 1,
+        phase: "Day_Discuss",
+        timestamp: "2026-01-01T00:00:00.000Z",
+        visibility: { scope: "public" },
+        type: "day_speech",
+        seat: 1,
+        message: "WOLF_SELF_SPEECH",
+        isPK: false,
+      },
+      {
+        seq: 2,
+        day: 1,
+        phase: "Day_Discuss",
+        timestamp: "2026-01-01T00:00:01.000Z",
+        visibility: { scope: "public" },
+        type: "day_speech",
+        seat: 2,
+        message: "UNKNOWN_SEAT_SPEECH",
+        isPK: false,
+      },
+      {
+        seq: 3,
+        day: 1,
+        phase: "Day_Discuss",
+        timestamp: "2026-01-01T00:00:02.000Z",
+        visibility: { scope: "public" },
+        type: "day_speech",
+        seat: 3,
+        message: "WOLF_TEAMMATE_SPEECH",
+        isPK: false,
+      },
+    ];
+
+    const setup = await testRender(
+      <ThemeProvider themeId="lupus" onChangeTheme={() => {}}>
+        <box width="100%" height="100%">
+          <EventFeed
+            events={daySpeeches}
+            seats={publicSeats}
+            humanSeat={1}
+            humanRole="werewolf"
+            wolfTeammates={[3]}
+            focused={false}
+          />
+        </box>
+      </ThemeProvider>,
+      { width: 80, height: 20 },
+    );
+    try {
+      await setup.renderOnce();
+      const frame = setup.captureCharFrame();
+      expect(frame).toContain("1号");
+      expect(frame).toContain("狼人");
+      expect(frame).toContain("3号");
+      expect(frame).toContain("狼队友");
+      expect(frame).toContain("2号");
+      expect(frame).not.toContain("村民");
+      expect(frame).not.toContain("预言家");
     } finally {
       await setup.dispose();
     }

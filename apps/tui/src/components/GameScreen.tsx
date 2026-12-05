@@ -652,6 +652,9 @@ export function GameScreen({
       <EventFeed
         events={displayEvents}
         seats={displaySeats}
+        humanSeat={config.mode === "human" ? config.humanSeat : undefined}
+        humanRole={playerView?.self.role}
+        wolfTeammates={playerView?.self.wolfTeammates}
         liveThoughts={useGodPerspective ? liveThoughts : undefined}
         showThoughts={showThoughts}
         showDetails={showDetails}

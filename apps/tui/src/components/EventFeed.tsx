@@ -22,6 +22,7 @@ import {
   GLYPH,
   THICK_RAIL_CHARS,
   useTheme,
+  type ThemePalette,
 } from "../theme.ts";
 import {
   createFixedScrollAccel,
@@ -32,6 +33,9 @@ import {
 interface EventFeedProps {
   events: GameEvent[];
   seats?: Array<PublicSeatInfo | GodSeatInfo>;
+  humanSeat?: SeatId;
+  humanRole?: GodSeatInfo["role"];
+  wolfTeammates?: SeatId[];
   liveThoughts?: Record<number, string>;
   showThoughts?: boolean;
   showDetails?: boolean;
@@ -44,13 +48,57 @@ interface EventFeedProps {
   onFocus?: () => void;
 }
 
+export interface SeatRoleBadge {
+  label: string;
+  color: string;
+  bg: string;
+}
+
 function isGodSeat(seat: PublicSeatInfo | GodSeatInfo): seat is GodSeatInfo {
   return "role" in seat;
+}
+
+export function resolveSeatRoleBadge(
+  seatId: SeatId | undefined,
+  seatInfo: PublicSeatInfo | GodSeatInfo | undefined,
+  theme: ThemePalette,
+  options?: {
+    humanSeat?: SeatId;
+    humanRole?: GodSeatInfo["role"];
+    wolfTeammates?: ReadonlySet<SeatId>;
+  },
+): SeatRoleBadge | null {
+  if (seatId === undefined) return null;
+  if (seatInfo && isGodSeat(seatInfo)) {
+    return {
+      label: ROLE_LABELS[seatInfo.role],
+      color: theme.roles[seatInfo.role],
+      bg: theme.roleTint[seatInfo.role],
+    };
+  }
+  if (options?.humanSeat === seatId && options.humanRole) {
+    return {
+      label: ROLE_LABELS[options.humanRole],
+      color: theme.roles[options.humanRole],
+      bg: theme.roleTint[options.humanRole],
+    };
+  }
+  if (options?.wolfTeammates?.has(seatId)) {
+    return {
+      label: "狼队友",
+      color: theme.roles.werewolf,
+      bg: theme.roleTint.werewolf,
+    };
+  }
+  return null;
 }
 
 export function EventFeed({
   events,
   seats = [],
+  humanSeat,
+  humanRole,
+  wolfTeammates,
   liveThoughts,
   showThoughts = true,
   showDetails = false,
@@ -80,6 +128,7 @@ export function EventFeed({
   for (const s of seats) {
     seatMap.set(s.seat, s);
   }
+  const teammateSet = new Set(wolfTeammates ?? []);
 
   const allFormatted = events
     .map((ev) => formatEvent(ev, theme))
@@ -110,18 +159,12 @@ export function EventFeed({
 
   const hasAnyThought = allFormatted.some((i) => i.category === "thought");
 
-  const getSeatRole = (seatId?: SeatId) => {
-    if (seatId === undefined) return null;
-    const info = seatMap.get(seatId);
-    if (info && isGodSeat(info)) {
-      return {
-        label: ROLE_LABELS[info.role],
-        color: theme.roles[info.role],
-        bg: theme.roleTint[info.role],
-      };
-    }
-    return null;
-  };
+  const getSeatRole = (seatId?: SeatId) =>
+    resolveSeatRoleBadge(seatId, seatId !== undefined ? seatMap.get(seatId) : undefined, theme, {
+      humanSeat,
+      humanRole,
+      wolfTeammates: teammateSet,
+    });
 
   const renderItem = (item: FormattedEvent, idx: number) => {
     const prevItem = idx > 0 ? visibleItems[idx - 1] : undefined;
